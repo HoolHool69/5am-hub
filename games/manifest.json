@@ -36,6 +36,17 @@
         "PlaceIds": [89035794510548]
       }
     },
+    "72815407800353": {
+      "PlaceId": 72815407800353,
+      "Module": "72815407800353_mlp_tcg",
+      "Fallback": false,
+      "Meta": {
+        "Name": "My Little Pony TCG",
+        "DisplayName": "My Little Pony TCG",
+        "Version": "1.0.0",
+        "PlaceIds": [72815407800353]
+      }
+    },
     "_universal": {
       "Module": "_universal",
       "Fallback": true,
