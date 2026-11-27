@@ -6,6 +6,8 @@ Features: auto smash, auto ground pound, local ground-pound cooldown override, i
 
 Enable Auto Farm to visit resources and smash them. Enable No Ground Pound Cooldown and Auto Ground Pound for repeated pounds. Instant Ground Pound sends the observed start/land sequence without the jump animation. The cooldown override also intercepts Q and controller L2. Touch users can use Ground Pound Once or Auto Ground Pound.
 
+Farm Zones supports multiple selections and an All option. Farming always prioritizes the highest selected zone with eligible resources, then golden targets and distance within that zone. Exhausted zones fall back to other selected zones; higher-zone respawns immediately regain priority. Cross-zone moves teleport even when Movement is Walk; walking applies within the destination island. Existing resource-type filters still apply, and an empty zone selection pauses targeting.
+
 ## Source findings
 
 - Gameplay source: `StarterPlayer.StarterPlayerScripts.CiupapiInput`, fully inspected.

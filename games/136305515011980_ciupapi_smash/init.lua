@@ -17,7 +17,7 @@ local activeLoader: any = nil
 
 local module = {
     Meta = {
-        Name = "Ciupapi Smash", DisplayName = "Ciupapi Smash", Version = "1.0.0",
+        Name = "Ciupapi Smash", DisplayName = "Ciupapi Smash", Version = "1.1.0",
         Author = "5AM Hub", PlaceIds = { 136305515011980 },
     },
 }

@@ -10,7 +10,24 @@ local candidates = {
 }
 assert(Policy.SelectTarget(candidates, { Mode = "Nearest", Kinds = { "Tree", "Crystal" } }).Id == "near", "Nearest mode must use distance")
 assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Kinds = { "Tree", "Crystal" } }).Id == "best", "Highest zone must ignore dead targets")
-assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", GoldenFirst = true, Kinds = { "Tree", "Crystal" } }).Id == "gold", "Golden priority must override zone ranking")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", GoldenFirst = true, Kinds = { "Tree", "Crystal" } }).Id == "best", "A lower golden tree must never override the highest available zone")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Zones = { "Zone 0", "Zone 1" } }).Id == "gold", "Only selected zones may be farmed")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Zones = { ["Zone 0"] = true } }).Id == "near", "Persisted zone maps must work")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Zones = {} }) == nil, "An empty zone selection must pause farming")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Zones = { "All" } }).Id == "best", "All must include every currently available zone")
+assert(Policy.SelectTarget(candidates, { Mode = "Highest Zone", Zones = "Zone 0" }).Id == "near", "Legacy single-zone selections must still work")
+local growing = {
+    { Id = "lower-near", Kind = "Tree", Zone = 3, Distance = 5, Active = true },
+    { Id = "higher-far", Kind = "Tree", Zone = 7, Distance = 300, Active = true },
+    { Id = "higher-near", Kind = "Tree", Zone = 7, Distance = 20, Active = true },
+}
+local options = { Mode = "Highest Zone", Zones = { "Zone 3", "Zone 7" } }
+assert(Policy.SelectTarget(growing, options).Id == "higher-near", "Choose the nearest target inside the highest selected zone")
+growing[2].Active = false
+growing[3].Active = false
+assert(Policy.SelectTarget(growing, options).Id == "lower-near", "An exhausted zone must fall back to another selected nonempty zone")
+growing[2].Active = true
+assert(Policy.SelectTarget(growing, options).Id == "higher-far", "Respawned higher-zone targets must immediately regain priority")
 assert(Policy.SelectTarget(candidates, { Zone = 8, Kinds = { "Tree" } }) == nil, "Both zone and resource filters must apply")
 assert(Policy.SelectTarget(candidates, { Zone = 0, Kinds = { Tree = true } }).Id == "near", "Persisted multiselect maps must work")
 local state = { wood = 100, rbCost = 150, ups = {

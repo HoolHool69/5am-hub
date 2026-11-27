@@ -13,16 +13,19 @@ end
 
 function Policy.SelectTarget(candidates: {any}, options: any): any?
     local kinds = Policy.Set(options.Kinds or { "Tree", "Rock", "Crystal" })
+    local zones = if type(options.Zones) == "string" then { [options.Zones] = true } else Policy.Set(options.Zones)
+    local allZones = options.Zones == nil or zones.All == true
     local best = nil
     for _, candidate in candidates do
         if candidate.Active ~= true or not kinds[candidate.Kind]
-            or (options.Zone ~= nil and candidate.Zone ~= options.Zone) then continue end
+            or (options.Zone ~= nil and candidate.Zone ~= options.Zone)
+            or (not allZones and not zones["Zone " .. tostring(candidate.Zone)]) then continue end
         if not best then best = candidate; continue end
         local golden = options.GoldenFirst == true
-        if golden and (candidate.Golden == true) ~= (best.Golden == true) then
-            if candidate.Golden then best = candidate end
-        elseif options.Mode == "Highest Zone" and candidate.Zone ~= best.Zone then
+        if options.Mode == "Highest Zone" and candidate.Zone ~= best.Zone then
             if candidate.Zone > best.Zone then best = candidate end
+        elseif golden and (candidate.Golden == true) ~= (best.Golden == true) then
+            if candidate.Golden then best = candidate end
         elseif candidate.Distance < best.Distance then
             best = candidate
         end

@@ -65,6 +65,45 @@ return function(Runtime: any, Remotes: any, features: {any})
     assert(math.abs(horizontal.Magnitude - 4) < 0.01 and fixtureRoot.Position.Y > 0 and fixtureRoot.Position.Y < 6,
         "Teleport farming must stand on the real ground at the selected distance")
     assert(fixtureRoot.CFrame.LookVector:Dot(horizontal.Unit) > 0.99, "Smash must face the target because the remote carries no target argument")
+    local originalResources = runtime.Resources
+    local lower, higher = nil, nil
+    for _, entry in originalResources do
+        if entry.Kind == "Tree" and entry.Zone == 7 then lower = entry end
+        if entry.Kind == "Tree" and entry.Zone == 8 then higher = entry end
+    end
+    assert(lower and higher, "The saved fixture must provide trees in both zones")
+    flags.CiupapiFarmZone = { "Zone 7", "Zone 8" }
+    flags.CiupapiAutoFarm = true
+    flags.CiupapiMovement = "Walk"
+    runtime.Resources = { lower, higher }
+    runtime.Target = lower
+    runtime.TargetSince = os.clock()
+    runtime.LastScan = os.clock()
+    runtime.LastSmash = os.clock()
+    runtime:Tick()
+    assert(runtime.Target.Zone == 8 and (fixtureRoot.Position - higher.Position).Magnitude < 10,
+        "A higher selected zone must interrupt the current target and teleport between islands even in walk mode")
+    runtime.Resources = { lower }
+    runtime:Tick()
+    assert(runtime.Target.Zone == 7 and (fixtureRoot.Position - lower.Position).Magnitude < 10,
+        "An empty current zone must teleport to a remaining selected zone")
+    runtime.Resources = { lower, higher }
+    runtime:Tick()
+    assert(runtime.Target.Zone == 8, "Higher-zone respawns must preempt lower-zone farming")
+    flags.CiupapiFarmZone = { "Zone 7" }
+    runtime:Tick()
+    assert(runtime.Target.Zone == 7, "Deselecting the current zone must release its target immediately")
+    runtime:Tick()
+    fixtureHumanoid:MoveTo(fixtureRoot.Position + Vector3.new(10, 0, 0))
+    flags.CiupapiFarmZone = {}
+    runtime.Target = nil
+    runtime:Tick()
+    assert(runtime.Target == nil, "Clearing selected zones must stop choosing targets")
+    assert((fixtureHumanoid.WalkToPoint - fixtureRoot.Position).Magnitude < 0.01,
+        "Clearing zones must cancel the previous walk command even when the dropdown already cleared Target")
+    runtime.Resources = originalResources
+    runtime.Target = nil
+    flags.CiupapiAutoFarm = false
     player.Character = originalCharacter
     fixtureCharacter:Destroy()
 
@@ -109,6 +148,7 @@ return function(Runtime: any, Remotes: any, features: {any})
     nextRuntime:Destroy()
 
     context.Runtime = runtime
+    flags.CiupapiFarmZone = "Zone 7"
     local uiFlags = {}
     local tabs = 0
     local section = {}
@@ -116,7 +156,7 @@ return function(Runtime: any, Remotes: any, features: {any})
         section[method] = function(_self: any, id: string, options: any)
             assert(options.Description == nil, "Feature controls must not contain descriptions")
             assert(options.Flag == id and not uiFlags[id], "Every value control must use its own persistent flag")
-            uiFlags[id] = true
+            uiFlags[id] = options
             return { SetValues = function() end }
         end
     end
@@ -129,6 +169,8 @@ return function(Runtime: any, Remotes: any, features: {any})
     end }
     for _, feature in features do local cleanup = feature.Init(context); cleanup() end
     assert(tabs == 0 and uiFlags.CiupapiAutoFarm and uiFlags.CiupapiNoCooldown, "Feature tabs must clean up and expose required flags")
+    assert(uiFlags.CiupapiFarmZone.Multi == true and type(flags.CiupapiFarmZone) == "table" and flags.CiupapiFarmZone[1] == "Zone 7",
+        "Zone controls must be multiselect and migrate existing single-zone flags")
 
     local wrapper = Remotes.new()
     for _, name in { "SmashRequest", "PoundRequest", "FX", "ComboUpdate", "ZoneUpdate", "ShopUpdate", "ShopRequest" } do

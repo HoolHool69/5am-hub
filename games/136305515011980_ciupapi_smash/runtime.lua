@@ -113,22 +113,40 @@ function Runtime:Scan()
     end
 end
 
-function Runtime:ChooseTarget(): any?
+function Runtime:ChooseTarget(): (any?, boolean)
     local candidates = {}
+    local options = {
+        Kinds = self:Flag("Resources", { "Tree", "Rock", "Crystal" }),
+        Mode = "Highest Zone",
+        Zones = self:Flag("FarmZone", { "All" }),
+        GoldenFirst = self:Flag("GoldenFirst", true),
+    }
+    local currentEligible = false
+    local _, root = self:Character()
     for _, entry in self.Resources do
         if self:IsActive(entry.Model) and (self.Skipped[entry.Model] or 0) <= os.clock() then
-            local _, root = self:Character()
+            entry.Position = entry.Model.PrimaryPart.Position
             entry.Distance = if root then (root.Position - entry.Position).Magnitude else math.huge
             table.insert(candidates, entry)
+            if self.Target and entry.Model == self.Target.Model and Policy.SelectTarget({ entry }, options) then
+                currentEligible = true
+            end
         end
     end
-    local selected = tostring(self:Flag("FarmZone", "All"))
-    return Policy.SelectTarget(candidates, {
-        Kinds = self:Flag("Resources", { "Tree", "Rock", "Crystal" }),
-        Mode = self:Flag("TargetMode", "Highest Zone"),
-        Zone = tonumber(string.match(selected, "^Zone (%d+)$")),
-        GoldenFirst = self:Flag("GoldenFirst", true),
-    })
+    return Policy.SelectTarget(candidates, options), currentEligible
+end
+
+function Runtime:CurrentZone(position: Vector3): number?
+    local nearest, distance = nil, math.huge
+    for name, destination in self.Locations do
+        local zone = tonumber(string.match(name, "^Zone (%d+)$"))
+        if zone then
+            local offset = destination.Position - position
+            local current = Vector2.new(offset.X, offset.Z).Magnitude
+            if current < distance then nearest = zone; distance = current end
+        end
+    end
+    return nearest
 end
 
 function Runtime:MoveToTarget(entry: any)
@@ -145,12 +163,14 @@ function Runtime:MoveToTarget(entry: any)
     local result = self.World:Raycast(point + Vector3.new(0, 50, 0), Vector3.new(0, -150, 0), params)
     local y = (if result then result.Position.Y else part.Position.Y) + humanoid.HipHeight + root.Size.Y * 0.5
     local destination = Vector3.new(point.X, y, point.Z)
-    if self:Flag("Movement", "Teleport") == "Walk" then
+    if self:Flag("Movement", "Teleport") == "Walk" and self:CurrentZone(root.Position) == entry.Zone then
         humanoid:MoveTo(destination)
+        self.FarmMoving = true
         if (root.Position - destination).Magnitude <= 2 then root.CFrame = CFrame.lookAt(root.Position, Vector3.new(part.Position.X, root.Position.Y, part.Position.Z)) end
     else
         root.CFrame = CFrame.lookAt(destination, Vector3.new(part.Position.X, y, part.Position.Z))
         root.AssemblyLinearVelocity = Vector3.zero
+        if self.FarmMoving then humanoid:MoveTo(root.Position); self.FarmMoving = false end
     end
 end
 
@@ -361,13 +381,15 @@ function Runtime:Tick()
                 self.Skipped[self.Target.Model] = now + 2
                 self.Target = nil
             end
-            local nextTarget = self:ChooseTarget()
-            if self.Target and (not nextTarget or not self:IsActive(self.Target.Model)
-                or (nextTarget.Golden and not self.Target.Golden)) then self.Target = nil end
+            local nextTarget, currentEligible = self:ChooseTarget()
+            if self.Target and (not nextTarget or not currentEligible
+                or nextTarget.Zone ~= self.Target.Zone
+                or (self:Flag("GoldenFirst", true) and nextTarget.Golden and not self.Target.Golden)) then self.Target = nil end
             if not self.Target and nextTarget then self.Target = nextTarget; self.TargetSince = now end
-            if self.Target then self:MoveToTarget(self.Target) end
+            if self.Target then self:MoveToTarget(self.Target)
+            elseif self.FarmMoving then humanoid:MoveTo(root.Position); self.FarmMoving = false end
         else
-            if self.Target then humanoid:MoveTo(root.Position) end
+            if self.FarmMoving then humanoid:MoveTo(root.Position); self.FarmMoving = false end
             self.Target = nil
         end
         if (self:Flag("AutoSmash", false) or (self:Flag("AutoFarm", false) and self.Target))

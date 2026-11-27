@@ -30,7 +30,6 @@ function Farm.Init(context: any)
     Toggle(farming, "AutoFarm", "Auto Farm")
     Toggle(farming, "GoldenFirst", "Prioritize Golden Trees", true)
     farming:AddDropdown("CiupapiResources", { Title = "Resources", Values = { "Tree", "Rock", "Crystal" }, Multi = true, Default = { "Tree", "Rock", "Crystal" }, Flag = "CiupapiResources", Callback = function() runtime.Target = nil end })
-    farming:AddDropdown("CiupapiTargetMode", { Title = "Target Selection", Values = { "Highest Zone", "Nearest" }, Default = "Highest Zone", Flag = "CiupapiTargetMode", Callback = function() runtime.Target = nil end })
     local function Zones(): {string}
         local result = { "All" }
         for _, name in runtime:LocationNames() do
@@ -38,11 +37,15 @@ function Farm.Init(context: any)
         end
         return result
     end
-    local zones = farming:AddDropdown("CiupapiFarmZone", { Title = "Farm Zone", Values = Zones(), Default = "All", Flag = "CiupapiFarmZone", Callback = function() runtime.Target = nil end })
+    local previousZone = context.Flags:Get("CiupapiFarmZone")
+    if type(previousZone) == "string" then context.Flags:Set("CiupapiFarmZone", { previousZone }) end
+    local zones = farming:AddDropdown("CiupapiFarmZone", { Title = "Farm Zones", Values = Zones(), Multi = true, Default = { "All" }, Flag = "CiupapiFarmZone", Callback = function() runtime.Target = nil end })
     farming:AddDropdown("CiupapiMovement", { Title = "Movement", Values = { "Teleport", "Walk" }, Default = "Teleport", Flag = "CiupapiMovement" })
     Slider(farming, "StandDistance", "Distance from Target", 2, 20, 4, 0.5)
     Slider(farming, "TargetTime", "Seconds per Target", 0.25, 10, 3, 0.25)
     farming:AddButton({ Title = "Refresh Farm Zones", Callback = function() zones:SetValues(Zones()) end })
+    farming:AddButton({ Title = "Select All Farm Zones", Callback = function() zones:Set({ "All" }) end })
+    farming:AddButton({ Title = "Clear Farm Zones", Callback = function() zones:Set({}) end })
     farming:AddButton({ Title = "Stop All Automation", Callback = function() runtime:Stop() end })
     return function() tab:Destroy() end
 end
