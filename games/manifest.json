@@ -47,6 +47,17 @@
         "PlaceIds": [72815407800353]
       }
     },
+    "136305515011980": {
+      "PlaceId": 136305515011980,
+      "Module": "136305515011980_ciupapi_smash",
+      "Fallback": false,
+      "Meta": {
+        "Name": "Ciupapi Smash",
+        "DisplayName": "Ciupapi Smash",
+        "Version": "1.0.0",
+        "PlaceIds": [136305515011980]
+      }
+    },
     "_universal": {
       "Module": "_universal",
       "Fallback": true,
