@@ -1,0 +1,114 @@
+--!strict
+
+local Policy = require("../policy")
+
+local config = {
+    Eggs = {
+        { id = "Meadow", price = 0, need = 30, tasks = {} },
+        { id = "Jade", price = 200, need = 100, tasks = { crack = 2, gold = 1 } },
+    },
+    EggById = {},
+    QuestRewards = { { kind = "Cash" }, { kind = "Skip" }, { kind = "Luck" } },
+    MergeCount = 3,
+    RebirthPrice = function(n) return 100 * (n + 1) end,
+    Slots = function() return { 1, 2, 3 } end,
+    MergeKey = function(pet) return pet.e .. ":" .. pet.r .. ":" .. (pet.m or 0) end,
+    MergePick = function(pets) return if #pets >= 3 then { pets[1], pets[2], pets[3] } else nil end,
+}
+config.EggById.Meadow = config.Eggs[1]
+config.EggById.Jade = config.Eggs[2]
+
+local quest, index = Policy.SelectQuest({
+    { id = "Mow", n = 2, goal = 10, r = 1 },
+    { id = "Hatch", n = 1, goal = 2, r = 2 },
+    { id = "Run", n = 0, goal = 600, r = 2 },
+}, config, 100)
+assert(index == 2 and quest.id == "Hatch", "Actionable egg-skip quest must take priority")
+
+quest, index = Policy.SelectQuest({
+    { id = "Mow", n = 9, goal = 10, r = 1 },
+    { id = "Hatch", n = 0, goal = 4, r = 3 },
+}, config, 100)
+assert(index == 1, "Without a skip reward, choose the quest nearest completion")
+assert(Policy.SelectQuest({}, config, 100) == nil, "Empty quest list must not invent a target")
+local movementQuest = { { id = "Visit", n = 0, goal = 2, r = 2 } }
+assert(Policy.SelectQuest(movementQuest, config, 100) == nil, "Movement quests must stay off unless selected")
+assert(Policy.SelectQuest(movementQuest, config, 100, { MovementQuests = true }).id == "Visit",
+    "Optional movement mode must allow cross-farm visit quests")
+assert(Policy.SelectQuest({ false }, config, 100, { MovementQuests = true }) == nil,
+    "Malformed quest entries must be ignored")
+
+local state = { index = { ["Meadow:1"] = true, ["Meadow:2"] = true } }
+local eggId, slot = Policy.SelectIndexEgg(state, config, "Meadow")
+assert(eggId == "Meadow" and slot == 3, "Index targeting must choose the missing slot of the selected egg")
+state.index["Meadow:3"] = true
+assert(Policy.SelectIndexEgg(state, config, "Meadow") == nil, "A completed selected egg must stop index farming")
+assert(Policy.SelectIndexEgg(nil, config, "Meadow") == nil, "A missing state snapshot must not guess index progress")
+
+local base = { EggId = "Meadow", BaseId = "Meadow", Food = 29, Tasks = {}, PenCount = 0, PenCapacity = 6, Cash = 1000 }
+local step = Policy.EggStep(base, config, { GrowthTarget = 3 })
+assert(step.Action == "Feed" and step.TargetFood == 90, "Normal farming must target 300% food")
+base.ReadyEggId = 99
+assert(Policy.EggStep(base, config, { GrowthTarget = 3, AutoHatch = false }).Action == "Feed",
+    "A ready pen egg must not stall incubator work when Auto Hatch is off")
+base.ReadyEggId = nil
+step = Policy.EggStep(base, config, { GrowthTarget = 3, IndexSlot = 1 })
+assert(step.Action == "Feed" and step.TargetFood == 30, "Common index targets must use 100% growth")
+base.Food = 300
+base.EggId = "Jade"
+base.BaseId = "Jade"
+base.Tasks = { crack = 1, gold = 0 }
+step = Policy.EggStep(base, config, { GrowthTarget = 3 })
+assert(step.Action == "Care" and step.Task == "crack", "Missing care tasks must block take")
+base.Tasks = { crack = 2, gold = 1 }
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Take", "Ready cared egg must be taken")
+base.PenCount = 6
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }) == nil, "A full pen must block taking another egg")
+base.EggId = nil
+base.Carry = true
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }) == nil, "A full pen must block placement")
+base.PenCount = 5
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Place", "A carried egg needs a pen slot")
+base.Carry = nil
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Buy", "An empty incubator should buy the selected egg")
+assert(Policy.EggStep(base, config, { GrowthTarget = 3, IndexMode = true, SelectedEgg = nil }) == nil,
+    "A completed index target must not fall back to buying Meadow eggs")
+
+local fields = { { tiles = 12, price = 0 }, { tiles = 18, price = 400 }, { tiles = 24, price = 6000 } }
+assert(Policy.NextField(fields, 12, 400) == 2, "Exact field price should unlock the next field")
+assert(Policy.NextField(fields, 18, 5999) == nil, "An unaffordable field must not be clicked")
+assert(Policy.NextField(fields, 24, 100000) == nil, "A maximum field must not be clicked")
+local harvest = { EggId = "Jade", BaseId = "Jade", Food = 300, Clippings = 1000, Tasks = { crack = 2, gold = 0 } }
+assert(Policy.NeedsFarm(harvest, config, { AutoEgg = true, GrowthTarget = 3 }),
+    "A missing golden-grass task must keep farming after food is full")
+harvest.Tasks.gold = 1
+assert(not Policy.NeedsFarm(harvest, config, { AutoEgg = true, GrowthTarget = 3 }),
+    "A completed egg must not force unnecessary farming")
+harvest.Food = 0
+harvest.Clippings = 0
+assert(Policy.NeedsFarm(harvest, config, { AutoEgg = true, GrowthTarget = 3 }),
+    "Insufficient clippings must resume farming")
+local fieldTiles = {
+    { Open = true, Grass = "Lawn", T0 = 0, Dur = 5, Wet = true },
+    { Open = true, Grass = "Lawn", T0 = 9, Dur = 5, Wet = false },
+    { Open = true },
+}
+assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoMow = true, AutoPlant = true }).Kind == "Mow",
+    "Ripe grass must be mowed before replanting")
+assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoMow = true, AutoPlant = true, Focus = "Water", AutoWaterQuest = true }).Kind == "Water",
+    "A dry growing tile must be watered for a water quest")
+fieldTiles[1].Grass = nil
+fieldTiles[2].Wet = true
+assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoPlant = true }).Kind == "Sow",
+    "An empty open tile must trigger planting")
+
+local keys = Policy.MergeKeys({
+    { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 },
+    { e = "Jade", r = 2 },
+}, config)
+assert(#keys == 1 and keys[1] == "Meadow:1:0", "Only eligible three-of-a-kind pets should merge")
+
+assert(not Policy.ShouldRebirth({ cash = 99, rebirths = 0 }, config, { AutoRebirth = true }), "Unaffordable rebirth must wait")
+assert(Policy.ShouldRebirth({ cash = 100, rebirths = 0 }, config, { AutoRebirth = true }), "Exact rebirth cost should qualify")
+assert(not Policy.ShouldRebirth({ cash = 100, rebirths = 0 }, config, { AutoRebirth = false }), "Disabled rebirth must not fire")
+print("PASS grass egg policy")

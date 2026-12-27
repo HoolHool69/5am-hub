@@ -1,0 +1,159 @@
+--!strict
+
+local Remotes = require("../remotes")
+local Runtime = require("../runtime")
+
+local calls = {}
+local action = { Parent = true, FireServer = function(_, name, payload)
+    table.insert(calls, { name, payload })
+end }
+local root = { FindFirstChild = function(_, name)
+    if name == "Action" then return action end
+    return nil
+end }
+local remotes = Remotes.new(nil, root)
+assert(remotes:FireAction("Egg", { id = "Meadow", slot = 1 }).Success, "Known game action should be sent")
+assert(calls[1][1] == "Egg" and calls[1][2].id == "Meadow", "Egg action must keep its payload")
+assert(not remotes:FireAction("Admin", "Cash").Success and #calls == 1, "Unknown actions must not be sent")
+local availableRoot = nil
+local lateRootRemotes = Remotes.new(nil, nil, function() return availableRoot end)
+assert(not lateRootRemotes:FireAction("Medals").Success, "Missing Remotes root must be tolerated")
+availableRoot = root
+assert(lateRootRemotes:FireAction("Medals").Success, "Remotes root must resolve after late replication")
+
+local fired = nil
+local prompt = { Parent = true, Enabled = true }
+local result = remotes:TriggerPrompt(prompt, { fireproximityprompt = function(received)
+    fired = received
+end })
+assert(result.Success and fired == prompt, "Enabled prompt should use executor prompt activation")
+prompt.Enabled = false
+assert(not remotes:TriggerPrompt(prompt, { fireproximityprompt = function() error("should not run") end }).Success,
+    "Disabled prompt must not be activated")
+
+local function plot(owner)
+    return { GetAttribute = function(_, name) return if name == "OwnerId" then owner else nil end }
+end
+local ownerPlot = plot(7)
+local foreignPlot = plot(8)
+local plotData = { GetChildren = function() return { foreignPlot, ownerPlot } end }
+local runtime = Runtime.new({ LocalPlayer = { UserId = 7 }, PlotData = plotData })
+assert(runtime:FindOwnerPlot() == ownerPlot, "Runtime must choose only the local player's plot")
+assert(runtime:CanAttempt("Feed", "29", 10, 2), "First feed request should be allowed")
+runtime:MarkAttempt("Feed", "29", 10)
+assert(not runtime:CanAttempt("Feed", "29", 11, 2), "Unchanged food must block a premature retry")
+assert(runtime:CanAttempt("Feed", "30", 11, 2), "Acknowledged food change should allow next action")
+assert(runtime:CanAttempt("Feed", "29", 12, 2), "Timed-out action may retry")
+assert(runtime:CanAttempt("Take", "Meadow:90", 100, -1), "A first transfer must be allowed")
+runtime:MarkAttempt("Take", "Meadow:90", 100)
+assert(not runtime:CanAttempt("Take", "Meadow:90", 1000, -1),
+    "An unchanged transfer must not repeat while game state is stale")
+assert(runtime:CanAttempt("Take", "Meadow:91", 1001, -1),
+    "A changed transfer state must allow another attempt")
+local clicked = false
+local click = { Parent = true }
+local cap = { FindFirstChildOfClass = function() return click end }
+local field = { FindFirstChild = function() return cap end }
+local model = { FindFirstChild = function() return field end }
+local upgradeRuntime = Runtime.new({
+    LocalPlayer = { UserId = 7 },
+    Config = { Fields = { { tiles = 12, price = 0 }, { tiles = 18, price = 400 } }, Scythes = {}, Cans = {}, Grasses = {} },
+    Policy = { NextField = function(_, soil, cash) return if soil == 12 and cash >= 400 then 2 else nil end },
+    Flags = { Get = function(_, name) return name == "MowEggAutoBuyField" end },
+    Environment = {},
+    Remotes = { TriggerClick = function() clicked = true; return { Success = true } end },
+})
+upgradeRuntime.State = { plot = 1 }
+upgradeRuntime:BuyStep({ Model = model, Info = { GetAttribute = function() return 12 end }, Cash = 400 })
+assert(clicked, "A numerical plot id must not break affordable field buying")
+local equipped = false
+local petRuntime = Runtime.new({
+    LocalPlayer = { UserId = 7 },
+    Flags = { Get = function(_, name) return name == "MowEggAutoEquipBest" end },
+    Policy = { MergeKeys = function() return {} end },
+    Remotes = { FireAction = function(_, name)
+        if name == "EquipBest" then equipped = true end
+        return { Success = true }
+    end },
+    HttpService = { JSONDecode = function() return {} end },
+})
+petRuntime.State = { pets = {}, rebirths = 0 }
+petRuntime:PetStep({ Info = { GetAttribute = function() return "[]" end } })
+assert(equipped, "Missing equipped-pet state must not crash auto-equip")
+local claimed = false
+local questRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "ready" else nil end },
+    Config = {},
+    HttpService = { JSONDecode = function() return { { id = "Mow", n = 3, goal = 3, r = 1 } } end },
+    Flags = { Get = function(_, name) return name == "MowEggAutoQuests" end },
+    Policy = { SelectQuest = function() return nil end },
+    Remotes = { FireAction = function(_, name, index)
+        if name == "Quest" and index == 1 then claimed = true end
+        return { Success = true }
+    end },
+})
+questRuntime:QuestStep({ Now = 0 })
+assert(claimed, "Auto Quests must claim completed quests to obtain new ones")
+
+local stateRemote = nil
+local stateConnected = false
+local stateRoot = { FindFirstChild = function(_, name) return if name == "State" then stateRemote else action end }
+local lateRemotes = Remotes.new(nil, nil, function() return stateRoot end)
+assert(lateRemotes:ConnectState(function() end) == nil, "Missing State may occur at startup")
+stateRemote = { Parent = true, OnClientEvent = { Connect = function(_, _callback)
+    stateConnected = true
+    return { Disconnect = function() end }
+end } }
+local stateRuntime = Runtime.new({ Remotes = lateRemotes })
+stateRuntime:BindState()
+assert(stateConnected and #stateRuntime.Connections == 1,
+    "A late State remote must be bound after replication")
+
+local routedRoot = { CFrame = "original", Parent = true }
+local routed = false
+local routeRuntime = Runtime.new({
+    LocalPlayer = { Character = { FindFirstChild = function() return routedRoot end } },
+    Flags = { Get = function() return "Plot Hop" end },
+    Wait = function() end,
+})
+routeRuntime.Running = true
+routeRuntime:AtPosition("destination", true, function()
+    routed = true
+    routeRuntime.Running = false
+end)
+assert(routed, "Plot-hop callback must execute")
+assert(routedRoot.CFrame == "original", "Stopping during a plot hop must restore the player's position")
+local stoppedRoot = { CFrame = "original", Parent = true }
+local stopRuntime
+stopRuntime = Runtime.new({
+    LocalPlayer = { Character = { FindFirstChild = function() return stoppedRoot end } },
+    Flags = { Get = function() return "Plot Hop" end },
+    Remotes = { FireAction = function() return { Success = true } end },
+    Wait = function()
+        stopRuntime:Stop()
+    end,
+})
+stopRuntime.Running = true
+local stopAction = false
+stopRuntime:AtPosition("destination", true, function() stopAction = true end)
+assert(not stopAction and stoppedRoot.CFrame == "original",
+    "Stop during a hop must cancel the pending action and restore position")
+local routedAfterStop = false
+local equipRuntime = Runtime.new({
+    LocalPlayer = { Character = nil },
+    Remotes = { FireAction = function() return { Success = true } end },
+})
+equipRuntime.EquipTool = function(self)
+    self:Stop()
+    return true
+end
+equipRuntime.AtPosition = function() routedAfterStop = true; return true end
+equipRuntime:UseTool("Mow", "Mow", "tile-1", nil)
+assert(not routedAfterStop, "Stopping during tool equip must cancel the pending use action")
+
+local disconnected = false
+runtime.Connections = { { Disconnect = function() disconnected = true end } }
+runtime.Running = true
+runtime:Destroy()
+assert(not runtime.Running and disconnected, "Destroy must stop loops and disconnect subscriptions")
+print("PASS grass egg runtime boundary")
