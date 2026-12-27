@@ -13,6 +13,8 @@ function Runtime.new(context: any): any
         Connections = {},
         Pending = {},
         Fallback = {},
+        CareLastUseAt = {},
+        CareActive = false,
         State = nil,
         QuestFocus = nil,
         RouteBusy = false,
@@ -296,7 +298,18 @@ function Runtime:CareStep(snapshot: any, taskName: string)
     local kind = if taskName == "crack" then "Mow" else "Water"
     local target = CFrame.lookAt(point.Position + Vector3.new(0, 3, 8), point.Position)
     local progress = tonumber(snapshot.Tasks[taskName]) or 0
-    self:UseTool(kind, "Care" .. taskName, tostring(snapshot.EggId) .. ":" .. tostring(progress), target)
+    self.CareActive = true
+    self:CareUse(kind, "Care" .. taskName, tostring(snapshot.EggId) .. ":" .. tostring(progress), target)
+end
+
+function Runtime:CareUse(kind: string, key: string, signature: string, target: any?): boolean
+    local now = self:Clock()
+    local interval = self.Context.Policy.CareInterval(kind, self.Context.LocalPlayer:GetAttribute("Buff_swing"))
+    local last = self.CareLastUseAt[kind]
+    if last and now - last < interval then return false end
+    if not self:UseTool(kind, key, signature, target) then return false end
+    self.CareLastUseAt[kind] = self:Clock()
+    return true
 end
 
 function Runtime.ChoosePenCoordinates(penEggs: {any}, minPoint: any, maxPoint: any): (number, number)
@@ -488,7 +501,17 @@ function Runtime:BuddyStep(snapshot: any)
     if not (self:Flag("AutoFarm", false) or self:Flag("AutoEgg", false)
         or self:Flag("IndexFarm", false) or self:Flag("AutoQuests", false)) then return end
     local activeHatch = snapshot.EggId ~= nil or snapshot.Carry ~= nil or snapshot.ReadyEggId ~= nil
-    local objective = if activeHatch and self:Flag("IndexFarm", false)
+    local step = if activeHatch and type(self.Context.Policy.EggStep) == "function" then
+        self.Context.Policy.EggStep(snapshot, self.Context.Config, {
+            SelectedEgg = snapshot.SelectedEgg, GrowthTarget = self:Flag("GrowthTarget", 3),
+            IndexSlot = snapshot.IndexSlot, IndexMode = self:Flag("IndexFarm", false),
+            AutoHatch = self:Flag("AutoHatch", true),
+        }) else nil
+    local careObjective = if self:Flag("AutoCare", true) and step and step.Action == "Care"
+        then if step.Task == "crack" then "CareCrack" elseif step.Task == "water" then "CareWater" else nil
+        else nil
+    local objective = if careObjective then careObjective
+        elseif activeHatch and self:Flag("IndexFarm", false)
         and snapshot.IndexSlot and snapshot.IndexSlot <= 2 then "LowIndex"
         elseif activeHatch then "Hatch" else "Farm"
     local player = self.Context.LocalPlayer
@@ -621,6 +644,7 @@ end
 
 function Runtime:Tick()
     if not self.Running or self.RouteBusy then return end
+    self.CareActive = false
     self:BindState()
     local snapshot = self:GetSnapshot()
     if not snapshot then self.Status = "Waiting for owned plot"; return end
@@ -637,6 +661,10 @@ function Runtime:Tick()
     self:ClaimMedals()
     self:BuyStep(snapshot)
     self:RebirthStep(snapshot)
+end
+
+function Runtime:TickInterval(): number
+    return if self.CareActive then 0.06 else 0.18
 end
 
 function Runtime:BindState()
@@ -659,7 +687,7 @@ function Runtime:Start()
         while self.Running do
             local ok, err = pcall(self.Tick, self)
             if not ok then self:NotifyError(tostring(err)) end
-            task.wait(0.18)
+            task.wait(self:TickInterval())
         end
     end)
 end
@@ -672,6 +700,7 @@ function Runtime:Stop()
     end
     table.clear(self.Pending)
     table.clear(self.Fallback)
+    table.clear(self.CareLastUseAt)
     if self.Context.Afk then self.Context.Afk:SetEnabled(false) end
     if self.Context.Reach then self.Context.Reach:Restore() end
     self.Context.Remotes:FireAction("Afk", false)

@@ -140,6 +140,16 @@ assert(table.find(hatchTeam, "FastHatch") and table.find(hatchTeam, "Lucky"),
 local lowTeam = Policy.SelectBuddyTeam(buddyState, buddyConfig, "LowIndex", { PassPaidLucky = true })
 assert(#lowTeam == 3 and not table.find(lowTeam, "Lucky") and not table.find(lowTeam, "PaidLucky"),
     "Low-rarity index team must remove all removable lucky buddies")
+local careTeam = Policy.SelectBuddyTeam({ buddies = { Speed = 1, Water = 1, Luck = 1, Grow = 1, Cash = 1 } }, {
+    Slots = 2, list = { { id = "Speed", buffs = { swing = 0.75 } },
+        { id = "Water", buffs = { water = 0.6 } }, { id = "Luck", buffs = { luck = 1 } },
+        { id = "Grow", buffs = { grow = 1.5 } }, { id = "Cash", buffs = { cash = 1.5 } } },
+}, "CareWater", {})
+assert(table.find(careTeam, "Speed") and table.find(careTeam, "Water") and not table.find(careTeam, "Luck"),
+    "Water care must use tool-speed and water buddies instead of hatch luck")
+assert(math.abs(Policy.CareInterval("Mow", 1) - 0.23) < 0.0001
+    and math.abs(Policy.CareInterval("Water", 1) - 0.4) < 0.0001,
+    "Care pacing must reflect the game's normal swing interval and speed buff")
 
 local keys = Policy.MergeKeys({
     { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 },

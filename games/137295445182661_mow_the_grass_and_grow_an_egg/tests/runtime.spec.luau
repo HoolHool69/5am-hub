@@ -85,8 +85,12 @@ local buddyObjective = nil
 local buddyRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function() return nil end },
     Config = { Buddies = {}, Grasses = {} },
-    Flags = { Get = function(_, name) return name == "MowEggAutoBuddyOptimizer" or name == "MowEggIndexFarm" end },
-    Policy = { SelectBuddyTeam = function(_, _, objective)
+    Flags = { Get = function(_, name)
+        return if name == "MowEggAutoBuddyOptimizer" or name == "MowEggIndexFarm" then true else nil
+    end },
+    Policy = { EggStep = function(snapshot)
+        return if snapshot.Tasks and snapshot.Tasks.water == 0 then { Action = "Care", Task = "water" } else nil
+    end, SelectBuddyTeam = function(_, _, objective)
         buddyObjective = objective
         return { "Grow", "Reach" }
     end,
@@ -117,6 +121,8 @@ buddyRuntime:BuddyStep({ IndexSlot = 2, EggId = "Meadow" })
 assert(buddyObjective == "LowIndex", "An active low-rarity hatch must exclude removable luck buddies")
 buddyRuntime:BuddyStep({ IndexSlot = 3, ReadyEggId = 12 })
 assert(buddyObjective == "Hatch", "A ready higher-rarity hatch should use hatch/luck buddies")
+buddyRuntime:BuddyStep({ EggId = "Meadow", Tasks = { water = 0 } })
+assert(buddyObjective == "CareWater", "Watering an egg should favor care-speed buddies")
 local hatchCalls = 0
 local hatchRuntime = Runtime.new({
     LocalPlayer = { GetAttributes = function() return {} end },
@@ -224,6 +230,24 @@ end
 equipRuntime.AtPosition = function() routedAfterStop = true; return true end
 equipRuntime:UseTool("Mow", "Mow", "tile-1", nil)
 assert(not routedAfterStop, "Stopping during tool equip must cancel the pending use action")
+
+local careTick = 0
+local careUses = 0
+local careRuntime = Runtime.new({
+    Clock = function() return careTick end,
+    LocalPlayer = { GetAttribute = function(_, name) return if name == "Buff_swing" then 1 else nil end },
+    Policy = require("../policy"),
+})
+careRuntime.UseTool = function() careUses += 1; return true end
+careRuntime:CareUse("Water", "care-water", "Egg:0", "owner-incubator")
+careTick = 0.2
+careRuntime:CareUse("Water", "care-water", "Egg:1", "owner-incubator")
+assert(careUses == 1, "A changed care counter must not resend before the tool's normal buffed cycle")
+careTick = 0.4
+careRuntime:CareUse("Water", "care-water", "Egg:1", "owner-incubator")
+assert(careUses == 2, "A new care action should fire as soon as the observed tool cycle permits")
+careRuntime.CareActive = true
+assert(careRuntime:TickInterval() < 0.23, "Care polling must be fast enough to use a fully buffed scythe cycle")
 
 local afkTrueCount = 0
 local afkEnabled = false

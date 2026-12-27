@@ -68,6 +68,10 @@ end
 function Policy.SelectBuddyTeam(state: any, buddyConfig: any, objective: string, attributes: any): {string}
     local weights = if objective == "LowIndex" then {
         hatch = 3, grow = 2, reach = 2, swing = 2, food = 1.5, cash = 1, gold = 1, water = 0.5,
+    } elseif objective == "CareWater" then {
+        swing = 6, water = 5, reach = 2,
+    } elseif objective == "CareCrack" then {
+        swing = 6, reach = 2,
     } elseif objective == "Hatch" then {
         luck = 3, hatch = 3, grow = 0.25, cash = 0.25, food = 0.1,
     } else {
@@ -94,6 +98,11 @@ function Policy.SelectBuddyTeam(state: any, buddyConfig: any, objective: string,
         table.insert(team, ranked[index].Id)
     end
     return team
+end
+
+function Policy.CareInterval(kind: string, buffSwing: number?): number
+    local base = if kind == "Water" then 0.8 else 0.46
+    return base / (1 + math.max(0, tonumber(buffSwing) or 0))
 end
 
 function Policy.SelectIndexEgg(state: any, config: any, preferredId: string?): (string?, number?)
