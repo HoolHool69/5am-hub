@@ -9,7 +9,7 @@ local allowedActions = {
     ScytheMax = true, CanMax = true, Rebirth = true, Quest = true,
     Merge = true, EquipBest = true, Equip = true, Sell = true,
     ClaimSet = true, Medal = true, Medals = true, Afk = true,
-    Setting = true, Wheel = true, Daily = true, BuddyBest = true,
+    Setting = true, Wheel = true, Daily = true, BuddyBest = true, BuddyEquip = true,
     Boss = true,
 }
 

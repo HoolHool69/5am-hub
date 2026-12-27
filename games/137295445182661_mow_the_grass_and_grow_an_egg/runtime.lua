@@ -351,7 +351,10 @@ function Runtime:QuestStep(snapshot: any)
         end
     end
     self.QuestFocus = self.Context.Policy.SelectQuest(quests, self.Context.Config,
-        self.Context.LocalPlayer:GetAttribute("PetIncome"), { MovementQuests = self:Flag("MovementQuests", false) })
+        self.Context.LocalPlayer:GetAttribute("PetIncome"), {
+            MovementQuests = self:Flag("MovementQuests", false),
+            ExcludeGrassKind = self:Flag("IndexFarm", false) and snapshot.IndexSlot ~= nil and snapshot.IndexSlot <= 2,
+        })
     if self:Flag("AutoQuests", false) and self.QuestFocus and self.QuestFocus.id == "Spin" then
         local nextSpin = self.Context.LocalPlayer:GetAttribute("NextSpin") or 0
         if nextSpin <= snapshot.Now then self:TryAction("Spin", tostring(nextSpin), 5, "Wheel") end
@@ -430,6 +433,44 @@ function Runtime:ClaimIndexSets()
     end
 end
 
+function Runtime:BuddyStep(snapshot: any)
+    if not self:Flag("AutoBuddyOptimizer", true) or not self.State or type(self.State.team) ~= "table" then return end
+    if not (self:Flag("AutoFarm", false) or self:Flag("AutoEgg", false)
+        or self:Flag("IndexFarm", false) or self:Flag("AutoQuests", false)) then return end
+    local objective = if self:Flag("IndexFarm", false) and snapshot.IndexSlot and snapshot.IndexSlot <= 2
+        then "LowIndex" elseif self:Flag("AutoEgg", false) or self:Flag("IndexFarm", false)
+        then "Hatch" else "Farm"
+    local player = self.Context.LocalPlayer
+    local attributes = if player.GetAttributes then player:GetAttributes() else {}
+    local desired = self.Context.Policy.SelectBuddyTeam(self.State, self.Context.Config.Buddies or {}, objective, attributes)
+    local target = {}
+    local current = {}
+    for _, buddyId in desired do target[buddyId] = true end
+    for _, buddyId in self.State.team do current[buddyId] = true end
+    local signature = objective .. ":" .. table.concat(self.State.team, ",")
+    for _, buddyId in self.State.team do
+        if not target[buddyId] then
+            self:TryAction("BuddyTeam", signature, -1, "BuddyEquip", buddyId)
+            return
+        end
+    end
+    if #self.State.team >= (tonumber((self.Context.Config.Buddies or {}).Slots) or 3) then return end
+    for _, buddyId in desired do
+        if not current[buddyId] then
+            self:TryAction("BuddyTeam", signature, -1, "BuddyEquip", buddyId)
+            return
+        end
+    end
+end
+
+function Runtime:IndexGrassStep(snapshot: any)
+    if not self:Flag("IndexFarm", false) or not snapshot.IndexSlot or snapshot.IndexSlot > 2 or not self.State then return end
+    local desired = self.Context.Policy.SelectIndexGrass(self.Context.Config.Grasses, self.State.grass)
+    if desired and self.State.sel ~= desired then
+        self:TryAction("IndexGrass", tostring(self.State.sel) .. ":" .. desired, -1, "Grass", desired)
+    end
+end
+
 function Runtime:PetStep(snapshot: any)
     local pets = self:Decode(snapshot.Info:GetAttribute("Pets"))
     if self.State and type(self.State.pets) == "table" then pets = self.State.pets end
@@ -439,12 +480,12 @@ function Runtime:PetStep(snapshot: any)
             self:TryAction("Merge", keys[1] .. ":" .. tostring(#pets), 2, "Merge", keys[1])
         end
     end
-    if self:Flag("AutoEquipBest", false) then
+    if self:Flag("AutoEquipBest", true) then
         local equipped = self.State and self.State.eq or {}
         local signature = tostring(#pets) .. ":" .. tostring(#equipped)
         self:TryAction("EquipBest", signature, 5, "EquipBest")
     end
-    if self:Flag("AutoBuddyBest", false) then
+    if self:Flag("AutoBuddyBest", false) and not self:Flag("AutoBuddyOptimizer", true) then
         self:TryAction("BuddyBest", tostring(self.State and self.State.rebirths or 0), 20, "BuddyBest")
     end
 end
@@ -530,6 +571,8 @@ function Runtime:Tick()
     self.Status = if self.State then "Active" else "Active; index waits for State"
     self:AfkStep()
     self:QuestStep(snapshot)
+    self:IndexGrassStep(snapshot)
+    self:BuddyStep(snapshot)
     self:FarmStep(snapshot)
     self:EggStep(snapshot)
     self:PetStep(snapshot)
@@ -567,7 +610,7 @@ end
 function Runtime:Stop()
     self.Generation += 1
     self:CancelRoute()
-    for _, name in { "AutoFarm", "AutoEgg", "IndexFarm", "AutoQuests", "AutoClaimQuests", "MovementQuests", "AutoMerge", "AutoEquipBest", "AutoBuddyBest", "AutoMedals", "AutoClaimIndex", "AutoBuyTools", "AutoBuyGrass", "AutoBuyField", "AutoRebirth", "ForceAfk" } do
+    for _, name in { "AutoFarm", "AutoEgg", "IndexFarm", "AutoQuests", "AutoClaimQuests", "MovementQuests", "AutoMerge", "AutoEquipBest", "AutoBuddyBest", "AutoBuddyOptimizer", "AutoMedals", "AutoClaimIndex", "AutoBuyTools", "AutoBuyGrass", "AutoBuyField", "AutoRebirth", "ForceAfk" } do
         if self.Context.Flags then self.Context.Flags:Set(PREFIX .. name, false) end
     end
     table.clear(self.Pending)

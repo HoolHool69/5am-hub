@@ -46,11 +46,11 @@
 
 **Interfaces:** `Policy.IndexGrowth(slot, configuredGrowth)`, `Policy.SelectIndexGrass(grasses, owned)`, `Policy.SelectBuddyTeam(state, buddyConfig, objective, playerAttributes)`; `Runtime:BuddyStep(snapshot)` consumes these; `Remotes:FireAction("BuddyEquip", buddyId)`.
 
-- [ ] Write tests: first two index slots use 100% growth, later slots retain slider; low-rarity index chooses lowest-luck owned grass; buddy team for low index excludes luck, hatch favors hatch/luck, farm favors grow/reach/swing/food/cash; ownership and max-three slots enforced; runtime removes obsolete member before adding one and waits for state change; quest claiming still runs when index farming is enabled.
-- [ ] Run policy/runtime specs; expect the new assertions to fail.
-- [ ] Implement policy and state-confirmed buddy/grass actions. Use cash-only `EquipBest` for ordinary pets by default and skip `BuddyBest` while optimizer is active.
-- [ ] Run policy/runtime/UI specs; expect PASS.
-- [ ] Commit this task's scoped files.
+- [x] Write tests: first two index slots use 100% growth, later slots retain slider; low-rarity index chooses lowest-luck owned grass; buddy team for low index excludes luck, hatch favors hatch/luck, farm favors grow/reach/swing/food/cash; ownership and max-three slots enforced; runtime removes obsolete member before adding one and waits for state change; quest claiming still runs when index farming is enabled.
+- [x] Run policy/runtime specs; expect the new assertions to fail.
+- [x] Implement policy and state-confirmed buddy/grass actions. Use cash-only `EquipBest` for ordinary pets by default and skip `BuddyBest` while optimizer is active.
+- [x] Run policy/runtime/UI specs; expect PASS.
+- [x] Commit this task's scoped files.
 
 ### Task 3: Low-movement action routing and reversible reach
 

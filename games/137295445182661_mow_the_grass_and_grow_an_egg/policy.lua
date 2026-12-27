@@ -17,7 +17,8 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
         local movement = options and options.MovementQuests
             and (quest.id == "Visit" or quest.id == "Ride" or quest.id == "Boss"
                 or (quest.id == "Run" and config.Treadmill and config.Treadmill.on))
-        if (actionableQuests[quest.id] or movement) and type(quest.goal) == "number" and quest.goal > 0 then
+        if (actionableQuests[quest.id] or movement) and not (options and options.ExcludeGrassKind and quest.id == "Kind")
+            and type(quest.goal) == "number" and quest.goal > 0 then
             local reward = config.QuestRewards and config.QuestRewards[quest.r]
             local remaining = math.max(0, quest.goal - (tonumber(quest.n) or 0))
             local score = (reward and reward.kind == "Skip" and 10 or 0)
@@ -29,6 +30,54 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
         end
     end
     return bestQuest, bestIndex
+end
+
+function Policy.IndexGrowth(slot: number?, configuredGrowth: number?): number
+    if slot and slot <= 2 then return 1 end
+    return math.clamp(tonumber(configuredGrowth) or 3, 1, 3)
+end
+
+function Policy.SelectIndexGrass(grasses: {any}?, owned: any): string?
+    local bestId, bestLuck = nil, math.huge
+    for _, grass in grasses or {} do
+        if (grass.price == 0 or owned and owned[grass.id]) and type(grass.luck) == "number" then
+            if grass.luck < bestLuck or (grass.luck == bestLuck and (bestId == nil or grass.id < bestId)) then
+                bestId, bestLuck = grass.id, grass.luck
+            end
+        end
+    end
+    return bestId
+end
+
+function Policy.SelectBuddyTeam(state: any, buddyConfig: any, objective: string, attributes: any): {string}
+    local weights = if objective == "LowIndex" then {
+        hatch = 3, grow = 2, reach = 2, swing = 2, food = 1.5, cash = 1, gold = 1, water = 0.5,
+    } elseif objective == "Hatch" then {
+        luck = 3, hatch = 3, grow = 0.25, cash = 0.25, food = 0.1,
+    } else {
+        grow = 3, reach = 3, swing = 2.5, food = 2, gold = 1.5, cash = 1.5, water = 0.5, hatch = 0.1,
+    }
+    local ranked = {}
+    local owned = state and state.buddies or {}
+    for _, buddy in buddyConfig.list or {} do
+        local buffs = buddy.buffs or {}
+        local hasBuddy = if buddy.pass then attributes and attributes["Pass" .. buddy.pass] == true
+            else (tonumber(owned[buddy.id]) or 0) > 0
+        local blocked = buddyConfig.blocked and buddyConfig.blocked(buddy, attributes and attributes.NoPaidLuck)
+        if hasBuddy and not blocked and not (objective == "LowIndex" and (buffs.luck or 0) > 0) then
+            local score = 0
+            for kind, weight in weights do score += (buffs[kind] or 0) * weight end
+            if score > 0 then table.insert(ranked, { Id = buddy.id, Score = score }) end
+        end
+    end
+    table.sort(ranked, function(left, right)
+        return if left.Score == right.Score then left.Id < right.Id else left.Score > right.Score
+    end)
+    local team = {}
+    for index = 1, math.min(tonumber(buddyConfig.Slots) or 3, #ranked) do
+        table.insert(team, ranked[index].Id)
+    end
+    return team
 end
 
 function Policy.SelectIndexEgg(state: any, config: any, preferredId: string?): (string?, number?)
@@ -67,8 +116,7 @@ function Policy.EggStep(snapshot: any, config: any, flags: any): any?
     local egg = config.EggById[eggId]
     local base = config.EggById[snapshot.BaseId or eggId]
     if not egg or not base then return nil end
-    local growth = math.clamp(tonumber(flags.GrowthTarget) or 3, 1, 3)
-    if flags.IndexSlot == 1 then growth = 1 end
+    local growth = Policy.IndexGrowth(flags.IndexSlot, flags.GrowthTarget)
     local targetFood = base.need * growth
     if (tonumber(snapshot.Food) or 0) < targetFood then
         return { Action = "Feed", TargetFood = targetFood }
@@ -123,7 +171,7 @@ function Policy.NeedsFarm(snapshot: any, config: any, flags: any): boolean
     local egg = config.EggById[eggId]
     local base = config.EggById[snapshot.BaseId or eggId]
     if not egg or not base then return false end
-    local growth = if flags.IndexSlot == 1 then 1 else math.clamp(tonumber(flags.GrowthTarget) or 3, 1, 3)
+    local growth = Policy.IndexGrowth(flags.IndexSlot, flags.GrowthTarget)
     local missingFood = math.max(0, base.need * growth - (tonumber(snapshot.Food) or 0))
     if (tonumber(snapshot.Clippings) or 0) < missingFood then return true end
     for _, taskName in { "gold", "rain" } do

@@ -37,6 +37,9 @@ assert(Policy.SelectQuest(movementQuest, config, 100, { MovementQuests = true })
     "Optional movement mode must allow cross-farm visit quests")
 assert(Policy.SelectQuest({ false }, config, 100, { MovementQuests = true }) == nil,
     "Malformed quest entries must be ignored")
+assert(Policy.SelectQuest({ { id = "Kind", n = 0, goal = 1, r = 2 },
+    { id = "Mow", n = 0, goal = 2, r = 1 } }, config, 100, { ExcludeGrassKind = true }).id == "Mow",
+    "Low-luck index farming must choose a compatible quest instead of switching grass away")
 
 local state = { index = { ["Meadow:1"] = true, ["Meadow:2"] = true } }
 local eggId, slot = Policy.SelectIndexEgg(state, config, "Meadow")
@@ -48,6 +51,12 @@ assert(Policy.SelectIndexEgg(nil, config, "Meadow") == nil, "A missing state sna
 local base = { EggId = "Meadow", BaseId = "Meadow", Food = 29, Tasks = {}, PenCount = 0, PenCapacity = 6, Cash = 1000 }
 local step = Policy.EggStep(base, config, { GrowthTarget = 3 })
 assert(step.Action == "Feed" and step.TargetFood == 90, "Normal farming must target 300% food")
+assert(Policy.IndexGrowth(1, 3) == 1 and Policy.IndexGrowth(2, 3) == 1,
+    "Common and uncommon index slots must use 100% growth to avoid bonus luck")
+assert(Policy.IndexGrowth(3, 3) == 3, "Later index slots must preserve the configured growth target")
+step = Policy.EggStep(base, config, { GrowthTarget = 3, IndexSlot = 2 })
+assert(step.Action == "Feed" and step.TargetFood == 30,
+    "Uncommon index farming must not feed to 300%")
 base.ReadyEggId = 99
 assert(Policy.EggStep(base, config, { GrowthTarget = 3, AutoHatch = false }).Action == "Feed",
     "A ready pen egg must not stall incubator work when Auto Hatch is off")
@@ -101,6 +110,26 @@ fieldTiles[1].Grass = nil
 fieldTiles[2].Wet = true
 assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoPlant = true }).Kind == "Sow",
     "An empty open tile must trigger planting")
+assert(Policy.SelectIndexGrass({ { id = "Lawn", price = 0, luck = 0 },
+    { id = "Clover", price = 500, luck = 0.1 }, { id = "Star", price = 600, luck = 0.75 } },
+    { Clover = true, Star = true }) == "Lawn", "Low-rarity index must select the lowest-luck owned grass")
+
+local buddyConfig = { Slots = 3, list = {
+    { id = "Grow", buffs = { grow = 0.45 } }, { id = "Reach", buffs = { reach = 0.4 } },
+    { id = "Cash", buffs = { cash = 0.5 } }, { id = "FastHatch", buffs = { hatch = 0.6 } },
+    { id = "Lucky", buffs = { luck = 0.8 } }, { id = "NotOwned", buffs = { grow = 1 } },
+    { id = "PaidLucky", pass = "PaidLucky", buffs = { luck = 1 } },
+} }
+local buddyState = { buddies = { Grow = 1, Reach = 1, Cash = 1, FastHatch = 1, Lucky = 1 } }
+local farmTeam = Policy.SelectBuddyTeam(buddyState, buddyConfig, "Farm", {})
+assert(#farmTeam == 3 and table.find(farmTeam, "Grow") and table.find(farmTeam, "Reach")
+    and not table.find(farmTeam, "NotOwned"), "Farm team must favor growth and reach within owned slots")
+local hatchTeam = Policy.SelectBuddyTeam(buddyState, buddyConfig, "Hatch", {})
+assert(table.find(hatchTeam, "FastHatch") and table.find(hatchTeam, "Lucky"),
+    "Hatch team must favor speed and luck")
+local lowTeam = Policy.SelectBuddyTeam(buddyState, buddyConfig, "LowIndex", { PassPaidLucky = true })
+assert(#lowTeam == 3 and not table.find(lowTeam, "Lucky") and not table.find(lowTeam, "PaidLucky"),
+    "Low-rarity index team must remove all removable lucky buddies")
 
 local keys = Policy.MergeKeys({
     { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 },

@@ -80,6 +80,34 @@ local petRuntime = Runtime.new({
 petRuntime.State = { pets = {}, rebirths = 0 }
 petRuntime:PetStep({ Info = { GetAttribute = function() return "[]" end } })
 assert(equipped, "Missing equipped-pet state must not crash auto-equip")
+local buddyCalls = {}
+local buddyRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function() return nil end },
+    Config = { Buddies = {}, Grasses = {} },
+    Flags = { Get = function(_, name) return name == "MowEggAutoBuddyOptimizer" or name == "MowEggIndexFarm" end },
+    Policy = { SelectBuddyTeam = function() return { "Grow", "Reach" } end,
+        SelectIndexGrass = function() return "Lawn" end },
+    Remotes = { FireAction = function(_, name, value)
+        table.insert(buddyCalls, { name, value })
+        return { Success = true }
+    end },
+})
+buddyRuntime.State = { team = { "Lucky", "Grow" }, buddies = {}, grass = { Lawn = true }, sel = "Star" }
+local lowIndexSnapshot = { IndexSlot = 2 }
+buddyRuntime:BuddyStep(lowIndexSnapshot)
+assert(buddyCalls[1][1] == "BuddyEquip" and buddyCalls[1][2] == "Lucky",
+    "Objective team changes must remove an obsolete lucky buddy before adding one")
+buddyRuntime:BuddyStep(lowIndexSnapshot)
+assert(#buddyCalls == 1, "A buddy change must wait for a replicated team update")
+buddyRuntime.State.team = { "Grow" }
+buddyRuntime:BuddyStep(lowIndexSnapshot)
+assert(buddyCalls[2][1] == "BuddyEquip" and buddyCalls[2][2] == "Reach",
+    "A free buddy slot must equip the next objective-based companion")
+buddyRuntime:IndexGrassStep(lowIndexSnapshot)
+assert(buddyCalls[3][1] == "Grass" and buddyCalls[3][2] == "Lawn",
+    "Low-rarity index mode must select the lowest-luck grass")
+buddyRuntime:IndexGrassStep(lowIndexSnapshot)
+assert(#buddyCalls == 3, "Grass selection must wait for replicated confirmation")
 local claimed = false
 local questRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "ready" else nil end },
@@ -94,6 +122,19 @@ local questRuntime = Runtime.new({
 })
 questRuntime:QuestStep({ Now = 0 })
 assert(claimed, "Auto Quests must claim completed quests to obtain new ones")
+local excludedKind = false
+local combinedRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "quest-json" else nil end },
+    HttpService = { JSONDecode = function() return { { id = "Kind", n = 0, goal = 1, r = 2 } } end },
+    Flags = { Get = function(_, name) return name == "MowEggAutoQuests" or name == "MowEggIndexFarm" end },
+    Config = {},
+    Policy = { SelectQuest = function(_, _, _, options)
+        excludedKind = options.ExcludeGrassKind == true
+        return nil
+    end },
+})
+combinedRuntime:QuestStep({ IndexSlot = 2, Now = 0 })
+assert(excludedKind, "Quest routing must avoid incompatible grass changes during low-luck index farming")
 
 local stateRemote = nil
 local stateConnected = false
