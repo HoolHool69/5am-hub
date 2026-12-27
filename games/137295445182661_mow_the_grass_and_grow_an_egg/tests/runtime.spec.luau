@@ -192,6 +192,20 @@ equipRuntime.AtPosition = function() routedAfterStop = true; return true end
 equipRuntime:UseTool("Mow", "Mow", "tile-1", nil)
 assert(not routedAfterStop, "Stopping during tool equip must cancel the pending use action")
 
+local afkTrueCount = 0
+local afkEnabled = false
+local afkRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function(_, name) return if name == "Afk" then false else nil end },
+    Flags = { Get = function(_, name) return name == "MowEggForceAfk" end },
+    Afk = { SetEnabled = function(_, enabled) afkEnabled = enabled end },
+    Remotes = { FireAction = function(_, name, value)
+        if name == "Afk" and value == true then afkTrueCount += 1 end
+        return { Success = true }
+    end },
+})
+afkRuntime:AfkStep()
+assert(afkEnabled and afkTrueCount == 1, "Replicated Afk false must reassert Afk true and enable the guard")
+
 local tick = 0
 local uses = {}
 local smartRuntime = Runtime.new({

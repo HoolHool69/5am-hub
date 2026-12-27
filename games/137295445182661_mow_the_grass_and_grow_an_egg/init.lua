@@ -9,6 +9,7 @@ local Remotes = require(script.remotes)
 local Runtime = require(script.runtime)
 local Animations = require(script.animations)
 local Reach = require(script.reach)
+local Afk = require(script.afk)
 local features = {
     require(script.features.farm),
     require(script.features.eggs),
@@ -74,6 +75,7 @@ function module.Init(UI: any, Loader: any): any
         Workspace = workspace,
         HttpService = HttpService,
         Environment = environment,
+        Game = game,
         Notify = function(title: string, message: string, duration: number?)
             UI:Notify({ Title = title, Content = message, Duration = duration or 5 })
         end,
@@ -81,9 +83,11 @@ function module.Init(UI: any, Loader: any): any
     local runtime = Runtime.new(context)
     local animations = Animations.new(context)
     local reach = Reach.new(context)
+    local afk = Afk.new(context)
     context.Runtime = runtime
     context.Animations = animations
     context.Reach = reach
+    context.Afk = afk
     local cleanups = {}
     local destroyingConnection: any = nil
     local cleaned = false
@@ -93,6 +97,7 @@ function module.Init(UI: any, Loader: any): any
         runtime:Destroy()
         animations:Destroy()
         reach:Destroy()
+        afk:Destroy()
         if destroyingConnection then destroyingConnection:Disconnect() end
         for index = #cleanups, 1, -1 do pcall(cleanups[index]) end
         remotes:Destroy()

@@ -70,8 +70,8 @@
 
 **Interfaces:** `Afk.new(context)`, `Afk:Start()`, `Afk:SetEnabled(boolean)`, `Afk:Destroy()`; the hook forwards every namecall except this game's `Action:FireServer("Afk", false)` while enabled.
 
-- [ ] Write tests: only this Action remote's Afk-false call is filtered; all other remote calls and disabled/unloaded state forward; repeated initialization reuses one guarded hook; unsupported hook API reports fallback; runtime reasserts Afk true after replicated false.
-- [ ] Run AFK/runtime specs; expect failures.
-- [ ] Implement guarded hook and lifecycle; wire persistent Force AFK toggle and runtime status. Keep all explicit Afk-true requests in `remotes.lua`.
-- [ ] Run all Luau specs, parse every new Luau file, run `node tools/build.js`, `node tools/build.js --check`, parse `dist/loader.lua`, and verify only scoped source plus the generated bundle changed.
-- [ ] Commit this task's scoped files and complete one fresh whole-branch review.
+- [x] Write tests: only this Action remote's Afk-false call is filtered; all other remote calls and disabled/unloaded state forward; repeated initialization reuses one guarded hook; unsupported hook API reports fallback; runtime reasserts Afk true after replicated false.
+- [x] Run AFK/runtime specs; expect failures.
+- [x] Implement guarded hook and lifecycle; wire persistent Force AFK toggle and runtime status. Keep all explicit Afk-true requests in `remotes.lua`.
+- [x] Run all Luau specs, parse every new Luau file, run `node tools/build.js`, `node tools/build.js --check`, parse `dist/loader.lua`, and verify only scoped source plus the generated bundle changed.
+- [x] Commit this task's scoped files and complete one fresh whole-branch review.

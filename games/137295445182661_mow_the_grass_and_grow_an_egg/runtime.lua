@@ -583,7 +583,12 @@ function Runtime:RebirthStep(snapshot: any)
 end
 
 function Runtime:AfkStep()
-    if not self:Flag("ForceAfk", false) then return end
+    local enabled = self:Flag("ForceAfk", false)
+    if self.Context.Afk then
+        local guarded = self.Context.Afk:SetEnabled(enabled)
+        if enabled and not guarded then self.Status ..= "; AFK input guard unavailable" end
+    end
+    if not enabled then return end
     if self.Context.LocalPlayer:GetAttribute("Afk") ~= true then
         self:TryAction("Afk", "true", 1, "Afk", true)
     end
@@ -642,6 +647,7 @@ function Runtime:Stop()
     end
     table.clear(self.Pending)
     table.clear(self.Fallback)
+    if self.Context.Afk then self.Context.Afk:SetEnabled(false) end
     if self.Context.Reach then self.Context.Reach:Restore() end
     self.Context.Remotes:FireAction("Afk", false)
 end
@@ -650,6 +656,10 @@ function Runtime:Destroy()
     self.Running = false
     self.Generation += 1
     self:CancelRoute()
+    if self.Context.Afk then self.Context.Afk:SetEnabled(false) end
+    if self:Flag("ForceAfk", false) and self.Context.Remotes then
+        self.Context.Remotes:FireAction("Afk", false)
+    end
     for _, connection in self.Connections do
         pcall(function() connection:Disconnect() end)
     end
