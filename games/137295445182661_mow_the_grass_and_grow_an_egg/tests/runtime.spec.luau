@@ -192,6 +192,38 @@ equipRuntime.AtPosition = function() routedAfterStop = true; return true end
 equipRuntime:UseTool("Mow", "Mow", "tile-1", nil)
 assert(not routedAfterStop, "Stopping during tool equip must cancel the pending use action")
 
+local tick = 0
+local uses = {}
+local smartRuntime = Runtime.new({
+    Clock = function() return tick end,
+    LocalPlayer = { Character = nil },
+    Flags = { Get = function(_, name) return if name == "MowEggMovement" then "Auto" else nil end },
+})
+smartRuntime.Running = true
+smartRuntime.EquipTool = function() return true end
+smartRuntime.AtPosition = function(_, _, hop, callback)
+    table.insert(uses, hop)
+    callback()
+    return true
+end
+smartRuntime.TryAction = function(self, key, signature)
+    self:MarkAttempt(key, signature, tick)
+    return true
+end
+smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
+assert(#uses == 1 and not uses[1], "First tool action must run without a plot hop")
+tick = 2
+smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
+assert(#uses == 1, "Unconfirmed tool use must wait for replicated progress")
+tick = 3.1
+smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
+assert(#uses == 2 and uses[2], "Unchanged state should allow one hop after three seconds")
+tick = 10
+smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
+assert(#uses == 2, "Same state must not cause repeated hops")
+smartRuntime:UseTool("Mow", "Mow", "tile-2", "owner-tile")
+assert(#uses == 3 and not uses[3], "Confirmed field progress starts the next action remotely")
+
 local disconnected = false
 runtime.Connections = { { Disconnect = function() disconnected = true end } }
 runtime.Running = true

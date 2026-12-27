@@ -58,11 +58,11 @@
 
 **Interfaces:** `Reach.new(context)`, `Reach:Apply(ownerModel, tool)`, `Reach:Destroy()`; `Runtime:UseTool(kind, key, signature, target)` decides remote-first vs one fallback; `Runtime:IncubatorPrompt` and `Runtime:PlaceEgg` remain owner-scoped.
 
-- [ ] Write tests: field and care use from current location on first attempt; no per-tile hop after accepted progress; unchanged state permits at most one fallback hop after three seconds; prompt/handle local bounds restore on unload; stop during a hop restores position and sends no later action.
-- [ ] Run runtime/reach specs; expect failures.
-- [ ] Implement optional local reach expansion and state-aware routing; default to low movement, preserve Remote Only and Plot Hop.
-- [ ] Run runtime/reach specs; expect PASS.
-- [ ] Commit this task's scoped files.
+- [x] Write tests: field and care use from current location on first attempt; no per-tile hop after accepted progress; unchanged state permits at most one fallback hop after three seconds; prompt/handle local bounds restore on unload; stop during a hop restores position and sends no later action.
+- [x] Run runtime/reach specs; expect failures.
+- [x] Implement optional local reach expansion and state-aware routing; default to low movement, preserve Remote Only and Plot Hop.
+- [x] Run runtime/reach specs; expect PASS.
+- [x] Commit this task's scoped files.
 
 ### Task 4: Forced AFK, integration, and bundle
 

@@ -8,6 +8,7 @@ local Policy = require(script.policy)
 local Remotes = require(script.remotes)
 local Runtime = require(script.runtime)
 local Animations = require(script.animations)
+local Reach = require(script.reach)
 local features = {
     require(script.features.farm),
     require(script.features.eggs),
@@ -79,8 +80,10 @@ function module.Init(UI: any, Loader: any): any
     }
     local runtime = Runtime.new(context)
     local animations = Animations.new(context)
+    local reach = Reach.new(context)
     context.Runtime = runtime
     context.Animations = animations
+    context.Reach = reach
     local cleanups = {}
     local destroyingConnection: any = nil
     local cleaned = false
@@ -89,6 +92,7 @@ function module.Init(UI: any, Loader: any): any
         cleaned = true
         runtime:Destroy()
         animations:Destroy()
+        reach:Destroy()
         if destroyingConnection then destroyingConnection:Disconnect() end
         for index = #cleanups, 1, -1 do pcall(cleanups[index]) end
         remotes:Destroy()

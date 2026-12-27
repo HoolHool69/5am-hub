@@ -12,6 +12,7 @@ function Runtime.new(context: any): any
         Generation = 0,
         Connections = {},
         Pending = {},
+        Fallback = {},
         State = nil,
         QuestFocus = nil,
         RouteBusy = false,
@@ -63,11 +64,26 @@ end
 
 function Runtime:MarkAttempt(key: string, signature: string, now: number)
     local old = self.Pending[key]
+    if not old or old.Signature ~= signature then self.Fallback[key] = nil end
     self.Pending[key] = {
         Signature = signature,
         At = now,
         Attempts = if old and old.Signature == signature then old.Attempts + 1 else 1,
     }
+end
+
+function Runtime:Clock(): number
+    return if self.Context.Clock then self.Context.Clock() else os.clock()
+end
+
+function Runtime:RouteDecision(key: string, signature: string, target: any?): boolean?
+    local mode = self:Flag("Movement", "Auto")
+    if mode == "Remote Only" or not target then return false end
+    if mode == "Plot Hop" then return true end
+    local pending = self.Pending[key]
+    if not pending or pending.Signature ~= signature then return false end
+    if self.Fallback[key] == signature or self:Clock() - pending.At < 3 then return nil end
+    return true
 end
 
 function Runtime:TryAction(key: string, signature: string, interval: number, actionName: string, ...: any): boolean
@@ -157,7 +173,9 @@ function Runtime:EquipTool(kind: string): boolean
     local ok, err = pcall(humanoid.EquipTool, humanoid, tool)
     if not ok then self:NotifyError(tostring(err)); return false end
     task.wait(0.12)
-    return tool.Parent == character
+    local equipped = tool.Parent == character
+    if equipped and self.Context.Reach then self.Context.Reach:Apply(self:FindOwnerModel(), tool) end
+    return equipped
 end
 
 function Runtime:GetRoot(): any?
@@ -205,21 +223,19 @@ function Runtime:CancelRoute()
 end
 
 function Runtime:UseTool(kind: string, key: string, signature: string, target: any?): boolean
-    local now = os.clock()
+    local now = self:Clock()
     local interval = self:Flag("ActionInterval", 0.46)
-    if not self:CanAttempt(key, signature, now, interval) then return false end
+    local hop = self:RouteDecision(key, signature, target)
+    if hop == nil or not self:CanAttempt(key, signature, now, interval) then return false end
     local generation = self.Generation
     if not self:EquipTool(kind) then return false end
     if generation ~= self.Generation then return false end
-    local previous = self.Pending[key]
-    local root = self:GetRoot()
-    local far = target and root and (target.Position - root.Position).Magnitude > 30
-    local mode = self:Flag("Movement", "Auto")
-    local hop = mode == "Plot Hop" or (mode == "Auto" and far and previous and previous.Signature == signature)
+    if self.Context.Reach then self.Context.Reach:Apply(self:FindOwnerModel(), self:FindTool(kind)) end
     local sent = false
     self:AtPosition(target, hop == true, function()
         sent = self:TryAction(key, signature, interval, "Use")
     end)
+    if sent and hop then self.Fallback[key] = signature end
     return sent
 end
 
@@ -256,11 +272,14 @@ function Runtime:IncubatorPrompt(snapshot: any, promptName: string, key: string,
     local point = inc and inc:FindFirstChild("Point")
     local prompt = point and point:FindFirstChild(promptName)
     if not prompt then return end
-    if not self:CanAttempt(key, signature, os.clock(), -1) then return end
+    local hop = self:RouteDecision(key, signature, point and point.CFrame)
+    if hop == nil or (not hop and not self:CanAttempt(key, signature, self:Clock(), -1)) then return end
     local target = CFrame.lookAt(point.Position + Vector3.new(0, 3, 10), point.Position)
-    self:AtPosition(target, true, function()
+    self:AtPosition(target, hop == true, function()
         local result = self.Context.Remotes:TriggerPrompt(prompt, self.Context.Environment)
-        if result.Success then self:MarkAttempt(key, signature, os.clock())
+        if result.Success then
+            self:MarkAttempt(key, signature, self:Clock())
+            if hop then self.Fallback[key] = signature end
         else self:NotifyError(result.Message) end
     end)
 end
@@ -305,8 +324,15 @@ function Runtime:PlaceEgg(snapshot: any)
     local x, z = Runtime.ChoosePenCoordinates(snapshot.PenEggs, minPoint, maxPoint)
     local location = origin:PointToWorldSpace(Vector3.new(x, 8, z - 10))
     local target = CFrame.lookAt(location, origin:PointToWorldSpace(Vector3.new(x, 8, z)))
-    self:AtPosition(target, true, function()
-        self:TryAction("Place", tostring(snapshot.Carry), -1, "Place")
+    local signature = tostring(snapshot.Carry)
+    local hop = self:RouteDecision("Place", signature, target)
+    if hop == nil or (not hop and not self:CanAttempt("Place", signature, self:Clock(), -1)) then return end
+    self:AtPosition(target, hop == true, function()
+        local result = self.Context.Remotes:FireAction("Place")
+        if result.Success then
+            self:MarkAttempt("Place", signature, self:Clock())
+            if hop then self.Fallback.Place = signature end
+        else self:NotifyError(result.Message) end
     end)
 end
 
@@ -573,6 +599,7 @@ function Runtime:Tick()
     self:QuestStep(snapshot)
     self:IndexGrassStep(snapshot)
     self:BuddyStep(snapshot)
+    if self.Context.Reach then self.Context.Reach:Apply(snapshot.Model, nil) end
     self:FarmStep(snapshot)
     self:EggStep(snapshot)
     self:PetStep(snapshot)
@@ -610,10 +637,12 @@ end
 function Runtime:Stop()
     self.Generation += 1
     self:CancelRoute()
-    for _, name in { "AutoFarm", "AutoEgg", "IndexFarm", "AutoQuests", "AutoClaimQuests", "MovementQuests", "AutoMerge", "AutoEquipBest", "AutoBuddyBest", "AutoBuddyOptimizer", "AutoMedals", "AutoClaimIndex", "AutoBuyTools", "AutoBuyGrass", "AutoBuyField", "AutoRebirth", "ForceAfk" } do
+    for _, name in { "AutoFarm", "AutoEgg", "IndexFarm", "AutoQuests", "AutoClaimQuests", "MovementQuests", "AutoMerge", "AutoEquipBest", "AutoBuddyBest", "AutoBuddyOptimizer", "AutoMedals", "AutoClaimIndex", "AutoBuyTools", "AutoBuyGrass", "AutoBuyField", "AutoRebirth", "ForceAfk", "ExpandLocalReach" } do
         if self.Context.Flags then self.Context.Flags:Set(PREFIX .. name, false) end
     end
     table.clear(self.Pending)
+    table.clear(self.Fallback)
+    if self.Context.Reach then self.Context.Reach:Restore() end
     self.Context.Remotes:FireAction("Afk", false)
 end
 
@@ -627,6 +656,7 @@ function Runtime:Destroy()
     self.StateConnection = nil
     table.clear(self.Connections)
     table.clear(self.Pending)
+    table.clear(self.Fallback)
 end
 
 return Runtime
