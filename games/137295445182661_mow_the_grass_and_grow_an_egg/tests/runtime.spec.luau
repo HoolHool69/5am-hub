@@ -174,6 +174,51 @@ local combinedRuntime = Runtime.new({
 })
 combinedRuntime:QuestStep({ IndexSlot = 2, Now = 0 })
 assert(excludedKind, "Quest routing must avoid incompatible grass changes during low-luck index farming")
+local questConfig = { Eggs = { { id = "Meadow", price = 0, need = 10, tasks = {} },
+    { id = "Jade", price = 200, need = 20, tasks = {} } }, EggById = {},
+    QuestRewards = { { kind = "Cash" }, { kind = "Skip" } } }
+questConfig.EggById.Meadow = questConfig.Eggs[1]
+questConfig.EggById.Jade = questConfig.Eggs[2]
+local questFlags = { Get = function(_, name) return if name == "MowEggAutoQuests" then true else nil end }
+local spendRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function(_, name)
+        return if name == "Quests" then "quest-json" else nil
+    end },
+    Config = questConfig,
+    Policy = require("../policy"),
+    HttpService = { JSONDecode = function() return { { id = "Spend", n = 0, goal = 200, r = 2 },
+        { id = "Mow", n = 0, goal = 10, r = 1 } } end },
+    Flags = questFlags,
+    Remotes = { FireAction = function() return { Success = true } end },
+})
+local fullPen = { PenCount = 6, PenCapacity = 6, Cash = 1000, SelectedEgg = "Meadow", Now = 0 }
+spendRuntime:QuestStep(fullPen)
+assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Mow",
+    "Quest runtime must skip Spend while all pen slots are occupied")
+local boughtEgg = nil
+spendRuntime.Context.Remotes.FireAction = function(_, actionName, payload)
+    if actionName == "Egg" then boughtEgg = payload.id end
+    return { Success = true }
+end
+local openPen = { PenCount = 0, PenCapacity = 6, Cash = 1000, SelectedEgg = "Meadow", Now = 0 }
+spendRuntime:QuestStep(openPen)
+spendRuntime:EggStep(openPen)
+assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Spend" and boughtEgg == "Jade",
+    "Spend quest must buy a paid egg when capacity and cash are available")
+local spendNeedsFarm = false
+local spendFarmRuntime = Runtime.new({
+    Config = {},
+    Flags = questFlags,
+    Policy = { NeedsFarm = function(_, _, flags)
+        spendNeedsFarm = flags.AutoQuests == true
+        return false
+    end },
+})
+spendFarmRuntime.QuestFocus = { id = "Spend" }
+spendFarmRuntime:FarmStep({ Model = { FindFirstChild = function()
+    return { GetChildren = function() return {} end }
+end }, Now = 0 })
+assert(spendNeedsFarm, "A Spend-focused egg cycle must still farm clippings needed to prepare paid eggs")
 
 local stateRemote = nil
 local stateConnected = false
@@ -294,6 +339,38 @@ smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
 assert(#uses == 2, "Same state must not cause repeated hops")
 smartRuntime:UseTool("Mow", "Mow", "tile-2", "owner-tile")
 assert(#uses == 3 and not uses[3], "Confirmed field progress starts the next action remotely")
+local toolTick = 0
+local toolUses = {}
+local toolBuff = 0
+local toolRuntime = Runtime.new({
+    Clock = function() return toolTick end,
+    LocalPlayer = { Character = nil, GetAttribute = function() return toolBuff end },
+    Policy = require("../policy"),
+    Flags = { Get = function() return nil end },
+})
+toolRuntime.Running = true
+toolRuntime.EquipTool = function() return true end
+toolRuntime.AtPosition = function(_, _, _, callback) callback(); return true end
+toolRuntime.TryAction = function(_, _, signature)
+    table.insert(toolUses, signature)
+    return true
+end
+assert(toolRuntime:UseTool("Sow", "Sow", "empty-1", nil), "First seed use must fire")
+assert(not toolRuntime:UseTool("Water", "Carewater", "egg-1", nil),
+    "Care must not replace the seed tool in the same tick")
+toolTick = 0.18
+assert(not toolRuntime:UseTool("Sow", "Sow", "empty-2", nil),
+    "New empty tiles must not bypass the seed tool's normal cycle")
+toolTick = 0.5
+assert(toolRuntime:UseTool("Sow", "Sow", "empty-2", nil) and #toolUses == 2,
+    "The next seed use must resume at the earliest normal cycle")
+toolRuntime.LastToolUseAt = nil
+toolBuff = 1
+toolTick = 1
+assert(toolRuntime:UseTool("Mow", "Carecrack", "egg-1", nil))
+toolTick = 1.24
+assert(toolRuntime:UseTool("Mow", "Carecrack", "egg-2", nil),
+    "The field guard must preserve the faster natural cycle from tool-speed buddies")
 
 local disconnected = false
 runtime.Connections = { { Disconnect = function() disconnected = true end } }

@@ -15,6 +15,8 @@ function Runtime.new(context: any): any
         Fallback = {},
         CareLastUseAt = {},
         CareActive = false,
+        LastToolUseAt = nil,
+        LastToolKind = nil,
         State = nil,
         QuestFocus = nil,
         RouteBusy = false,
@@ -227,6 +229,12 @@ end
 function Runtime:UseTool(kind: string, key: string, signature: string, target: any?): boolean
     local now = self:Clock()
     local interval = self:Flag("ActionInterval", 0.46)
+    local policy = self.Context.Policy
+    if self.LastToolUseAt and policy and type(policy.ToolInterval) == "function" then
+        local swing = math.max(0, tonumber(self.Context.LocalPlayer:GetAttribute("Buff_swing")) or 0)
+        local normalInterval = policy.ToolInterval(self.LastToolKind, swing)
+        if now - self.LastToolUseAt < math.max(interval / (1 + swing), normalInterval) then return false end
+    end
     local hop = self:RouteDecision(key, signature, target)
     if hop == nil or not self:CanAttempt(key, signature, now, interval) then return false end
     local generation = self.Generation
@@ -237,7 +245,11 @@ function Runtime:UseTool(kind: string, key: string, signature: string, target: a
     self:AtPosition(target, hop == true, function()
         sent = self:TryAction(key, signature, interval, "Use")
     end)
-    if sent and hop then self.Fallback[key] = signature end
+    if sent then
+        self.LastToolUseAt = self:Clock()
+        self.LastToolKind = kind
+        if hop then self.Fallback[key] = signature end
+    end
     return sent
 end
 
@@ -253,7 +265,8 @@ function Runtime:FarmStep(snapshot: any)
     local focus = self.QuestFocus and self.QuestFocus.id
     local questFarming = self:Flag("AutoQuests", false) and (focus == "Mow" or focus == "Sow"
         or focus == "Water" or focus == "Kind" or focus == "Golden" or focus == "Rainbow"
-        or focus == "Feed" or focus == "Grow" or focus == "Place" or focus == "Hatch" or focus == "Rare")
+        or focus == "Feed" or focus == "Grow" or focus == "Place" or focus == "Hatch" or focus == "Rare"
+        or focus == "Spend")
     local flags = { AutoFarm = self:Flag("AutoFarm", false), AutoQuests = questFarming,
         AutoEgg = self:Flag("AutoEgg", false), IndexFarm = self:Flag("IndexFarm", false),
         GrowthTarget = self:Flag("GrowthTarget", 3), IndexSlot = snapshot.IndexSlot }
@@ -375,9 +388,13 @@ end
 function Runtime:EggStep(snapshot: any)
     local focus = self.QuestFocus
     local questNeedsEgg = self:Flag("AutoQuests", false) and focus
-        and (focus.id == "Feed" or focus.id == "Grow" or focus.id == "Place" or focus.id == "Hatch" or focus.id == "Rare")
+        and (focus.id == "Feed" or focus.id == "Grow" or focus.id == "Place" or focus.id == "Hatch"
+            or focus.id == "Rare" or focus.id == "Spend")
     if not self:Flag("AutoEgg", false) and not self:Flag("IndexFarm", false) and not questNeedsEgg then return end
     local selected = snapshot.SelectedEgg
+    if questNeedsEgg and focus.id == "Spend" and not self:Flag("IndexFarm", false) then
+        selected = self.Context.Policy.SelectSpendEgg(self.Context.Config.Eggs, selected, snapshot.Cash)
+    end
     if not snapshot.Carry then self.Pending.Place = nil end
     if snapshot.EggId then self.Pending.BuyEgg = nil end
     if not snapshot.EggId then self.Pending.Take = nil; self.Pending.Feed = nil end
@@ -413,10 +430,15 @@ function Runtime:QuestStep(snapshot: any)
             end
         end
     end
+    local spendEgg = if type(self.Context.Policy.SelectSpendEgg) == "function"
+        then self.Context.Policy.SelectSpendEgg(self.Context.Config.Eggs, snapshot.SelectedEgg, snapshot.Cash) else nil
     self.QuestFocus = self.Context.Policy.SelectQuest(quests, self.Context.Config,
         self.Context.LocalPlayer:GetAttribute("PetIncome"), {
             MovementQuests = self:Flag("MovementQuests", false),
             ExcludeGrassKind = self:Flag("IndexFarm", false) and snapshot.IndexSlot ~= nil and snapshot.IndexSlot <= 2,
+            SpendPossible = not self:Flag("IndexFarm", false)
+                and (tonumber(snapshot.PenCount) or 0) < (tonumber(snapshot.PenCapacity) or 6)
+                and spendEgg ~= nil,
         })
     if self:Flag("AutoQuests", false) and self.QuestFocus and self.QuestFocus.id == "Spin" then
         local nextSpin = self.Context.LocalPlayer:GetAttribute("NextSpin") or 0
@@ -701,6 +723,8 @@ function Runtime:Stop()
     table.clear(self.Pending)
     table.clear(self.Fallback)
     table.clear(self.CareLastUseAt)
+    self.LastToolUseAt = nil
+    self.LastToolKind = nil
     if self.Context.Afk then self.Context.Afk:SetEnabled(false) end
     if self.Context.Reach then self.Context.Reach:Restore() end
     self.Context.Remotes:FireAction("Afk", false)

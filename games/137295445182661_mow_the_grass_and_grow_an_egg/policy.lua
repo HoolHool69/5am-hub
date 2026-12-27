@@ -34,6 +34,7 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
             and (quest.id == "Visit" or quest.id == "Ride" or quest.id == "Boss"
                 or (quest.id == "Run" and config.Treadmill and config.Treadmill.on))
         if (actionableQuests[quest.id] or movement) and not (options and options.ExcludeGrassKind and quest.id == "Kind")
+            and not (options and options.SpendPossible == false and quest.id == "Spend")
             and type(quest.goal) == "number" and quest.goal > 0 then
             local reward = config.QuestRewards and config.QuestRewards[quest.r]
             local remaining = math.max(0, quest.goal - (tonumber(quest.n) or 0))
@@ -46,6 +47,18 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
         end
     end
     return bestQuest, bestIndex
+end
+
+function Policy.SelectSpendEgg(eggs: {any}?, selectedId: string?, cash: number?): string?
+    local bestId, bestPrice = nil, math.huge
+    for _, egg in eggs or {} do
+        local price = tonumber(egg.price)
+        if not egg.hidden and price and price > 0 and price <= (tonumber(cash) or 0) then
+            if egg.id == selectedId then return egg.id end
+            if price < bestPrice then bestId, bestPrice = egg.id, price end
+        end
+    end
+    return bestId
 end
 
 function Policy.IndexGrowth(slot: number?, configuredGrowth: number?): number
@@ -100,9 +113,13 @@ function Policy.SelectBuddyTeam(state: any, buddyConfig: any, objective: string,
     return team
 end
 
-function Policy.CareInterval(kind: string, buffSwing: number?): number
-    local base = if kind == "Water" then 0.8 else 0.46
+function Policy.ToolInterval(kind: string, buffSwing: number?): number
+    local base = if kind == "Water" then 0.8 elseif kind == "Sow" then 0.5 else 0.46
     return base / (1 + math.max(0, tonumber(buffSwing) or 0))
+end
+
+function Policy.CareInterval(kind: string, buffSwing: number?): number
+    return Policy.ToolInterval(kind, buffSwing)
 end
 
 function Policy.SelectIndexEgg(state: any, config: any, preferredId: string?): (string?, number?)
@@ -225,6 +242,9 @@ function Policy.SelectFieldAction(tiles: {any}, now: number, options: any): any?
     end
     if options.Focus == "Water" and options.AutoWaterQuest and dry then
         return { Kind = "Water", Tile = dry, Signature = FieldSignature(dry, dryCount) }
+    end
+    if options.Focus == "Sow" and options.AutoPlant and empty then
+        return { Kind = "Sow", Tile = empty, Signature = FieldSignature(empty, emptyCount) }
     end
     if options.AutoMow and ripe then
         return { Kind = "Mow", Tile = ripe, Signature = FieldSignature(ripe, ripeCount) }

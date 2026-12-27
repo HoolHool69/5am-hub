@@ -40,6 +40,16 @@ assert(Policy.SelectQuest({ false }, config, 100, { MovementQuests = true }) == 
 assert(Policy.SelectQuest({ { id = "Kind", n = 0, goal = 1, r = 2 },
     { id = "Mow", n = 0, goal = 2, r = 1 } }, config, 100, { ExcludeGrassKind = true }).id == "Mow",
     "Low-luck index farming must choose a compatible quest instead of switching grass away")
+local spendQuests = { { id = "Spend", n = 0, goal = 200, r = 2 },
+    { id = "Mow", n = 0, goal = 10, r = 1 } }
+assert(Policy.SelectQuest(spendQuests, config, 100, { SpendPossible = false }).id == "Mow",
+    "A full pen with no available purchase must not monopolize skip-quest focus")
+assert(Policy.SelectQuest(spendQuests, config, 100, { SpendPossible = true }).id == "Spend",
+    "An affordable paid egg with an open pen slot can make Spend actionable")
+assert(Policy.SelectSpendEgg(config.Eggs, "Meadow", 250) == "Jade",
+    "Spend quest must choose an affordable paid egg instead of free Meadow")
+assert(Policy.SelectSpendEgg(config.Eggs, "Meadow", 100) == nil,
+    "A free or unaffordable egg cannot advance Spend")
 
 local state = { index = { ["Meadow:1"] = true, ["Meadow:2"] = true } }
 local eggId, slot = Policy.SelectIndexEgg(state, config, "Meadow")
@@ -104,6 +114,8 @@ local fieldTiles = {
 }
 assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoMow = true, AutoPlant = true }).Kind == "Mow",
     "Ripe grass must be mowed before replanting")
+assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoMow = true, AutoPlant = true, Focus = "Sow" }).Kind == "Sow",
+    "A Sow quest must plant an open tile even when another tile is ripe")
 assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoMow = true, AutoPlant = true, Focus = "Water", AutoWaterQuest = true }).Kind == "Water",
     "A dry growing tile must be watered for a water quest")
 fieldTiles[1].Grass = nil
@@ -150,6 +162,8 @@ assert(table.find(careTeam, "Speed") and table.find(careTeam, "Water") and not t
 assert(math.abs(Policy.CareInterval("Mow", 1) - 0.23) < 0.0001
     and math.abs(Policy.CareInterval("Water", 1) - 0.4) < 0.0001,
     "Care pacing must reflect the game's normal swing interval and speed buff")
+assert(math.abs(Policy.ToolInterval("Sow", 0) - 0.5) < 0.0001,
+    "Seed use must observe the game's normal plant cycle")
 
 local keys = Policy.MergeKeys({
     { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 }, { e = "Meadow", r = 1 },
