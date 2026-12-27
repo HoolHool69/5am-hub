@@ -35,12 +35,12 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
                 or (quest.id == "Run" and config.Treadmill and config.Treadmill.on))
         if (actionableQuests[quest.id] or movement) and not (options and options.ExcludeGrassKind and quest.id == "Kind")
             and not (options and options.SpendPossible == false and quest.id == "Spend")
-            and type(quest.goal) == "number" and quest.goal > 0 then
+            and type(quest.goal) == "number" and quest.goal > 0
+            and (tonumber(quest.n) or 0) < quest.goal then
             local reward = config.QuestRewards and config.QuestRewards[quest.r]
             local remaining = math.max(0, quest.goal - (tonumber(quest.n) or 0))
             local score = (reward and reward.kind == "Skip" and 10 or 0)
                 + (quest.goal - remaining) / quest.goal
-                + (remaining == 0 and 5 or 0)
             if score > bestScore then
                 bestQuest, bestIndex, bestScore = quest, index, score
             end
@@ -49,16 +49,13 @@ function Policy.SelectQuest(quests: {any}?, config: any, _petIncome: number?, op
     return bestQuest, bestIndex
 end
 
-function Policy.SelectSpendEgg(eggs: {any}?, selectedId: string?, cash: number?): string?
-    local bestId, bestPrice = nil, math.huge
-    for _, egg in eggs or {} do
-        local price = tonumber(egg.price)
-        if not egg.hidden and price and price > 0 and price <= (tonumber(cash) or 0) then
-            if egg.id == selectedId then return egg.id end
-            if price < bestPrice then bestId, bestPrice = egg.id, price end
-        end
+function Policy.SelectSpendBox(boxes: {any}?, cash: number?): number?
+    if type(boxes) ~= "table" then return nil end
+    for count = 5, 1, -1 do
+        local price = tonumber(boxes[count])
+        if price and price >= 0 and price <= (tonumber(cash) or 0) then return count end
     end
-    return bestId
+    return nil
 end
 
 function Policy.IndexGrowth(slot: number?, configuredGrowth: number?): number
@@ -138,17 +135,16 @@ end
 
 function Policy.EggStep(snapshot: any, config: any, flags: any): any?
     if type(snapshot) ~= "table" then return nil end
+    local penCount = tonumber(snapshot.PenCount) or 0
+    local penCapacity = tonumber(snapshot.PenCapacity) or 6
+    if snapshot.Carry and penCount < penCapacity then return { Action = "Place" } end
     if snapshot.ReadyEggId and flags.AutoHatch ~= false then
         return { Action = "Hatch", EggId = snapshot.ReadyEggId }
     end
-    local penCount = tonumber(snapshot.PenCount) or 0
-    local penCapacity = tonumber(snapshot.PenCapacity) or 6
-    if snapshot.Carry then
-        return if penCount < penCapacity then { Action = "Place" } else nil
-    end
-    if penCount >= penCapacity then return nil end
+    if snapshot.Carry then return nil end
     local eggId = snapshot.EggId
     if not eggId then
+        if penCount >= penCapacity then return nil end
         if flags.IndexMode and not flags.SelectedEgg then return nil end
         local selected = flags.SelectedEgg or "Meadow"
         local egg = config.EggById[selected]
@@ -170,6 +166,7 @@ function Policy.EggStep(snapshot: any, config: any, flags: any): any?
             return { Action = "Care", Task = taskName, Remaining = required - (tonumber(tasks[taskName]) or 0) }
         end
     end
+    if penCount >= penCapacity then return nil end
     return { Action = "Take" }
 end
 
@@ -224,34 +221,40 @@ function Policy.NeedsFarm(snapshot: any, config: any, flags: any): boolean
 end
 
 function Policy.SelectFieldAction(tiles: {any}, now: number, options: any): any?
-    local ripe, empty, dry = nil, nil, nil
-    local ripeCount, emptyCount, dryCount = 0, 0, 0
+    local ripe, empty, dry = {}, {}, {}
     for _, tile in tiles do
         if tile.Open then
             if not tile.Grass then
-                emptyCount += 1
-                empty = empty or tile
+                table.insert(empty, tile)
             elseif type(tile.T0) == "number" and type(tile.Dur) == "number" and tile.T0 + tile.Dur <= now then
-                ripeCount += 1
-                ripe = ripe or tile
+                table.insert(ripe, tile)
             elseif not tile.Wet then
-                dryCount += 1
-                dry = dry or tile
+                table.insert(dry, tile)
             end
         end
     end
-    if options.Focus == "Water" and options.AutoWaterQuest and dry then
-        return { Kind = "Water", Tile = dry, Signature = FieldSignature(dry, dryCount) }
+    local function Pick(kind: string, candidates: {any}): any?
+        for _, tile in candidates do
+            local signature = FieldSignature(tile, #candidates)
+            if not options.BlockedSignatures or not options.BlockedSignatures[signature] then
+                return { Kind = kind, Tile = tile, Signature = signature }
+            end
+        end
+        return nil
     end
-    if options.Focus == "Sow" and options.AutoPlant and empty then
-        return { Kind = "Sow", Tile = empty, Signature = FieldSignature(empty, emptyCount) }
+    if options.Focus == "Water" and options.AutoWaterQuest then
+        local action = Pick("Water", dry)
+        if action then return action end
     end
-    if options.AutoMow and ripe then
-        return { Kind = "Mow", Tile = ripe, Signature = FieldSignature(ripe, ripeCount) }
+    if options.Focus == "Sow" and options.AutoPlant then
+        local action = Pick("Sow", empty)
+        if action then return action end
     end
-    if options.AutoPlant and empty then
-        return { Kind = "Sow", Tile = empty, Signature = FieldSignature(empty, emptyCount) }
+    if options.AutoMow then
+        local action = Pick("Mow", ripe)
+        if action then return action end
     end
+    if options.AutoPlant then return Pick("Sow", empty) end
     return nil
 end
 

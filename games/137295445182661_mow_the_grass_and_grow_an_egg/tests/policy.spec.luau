@@ -45,11 +45,17 @@ local spendQuests = { { id = "Spend", n = 0, goal = 200, r = 2 },
 assert(Policy.SelectQuest(spendQuests, config, 100, { SpendPossible = false }).id == "Mow",
     "A full pen with no available purchase must not monopolize skip-quest focus")
 assert(Policy.SelectQuest(spendQuests, config, 100, { SpendPossible = true }).id == "Spend",
-    "An affordable paid egg with an open pen slot can make Spend actionable")
-assert(Policy.SelectSpendEgg(config.Eggs, "Meadow", 250) == "Jade",
-    "Spend quest must choose an affordable paid egg instead of free Meadow")
-assert(Policy.SelectSpendEgg(config.Eggs, "Meadow", 100) == nil,
-    "A free or unaffordable egg cannot advance Spend")
+    "An affordable buddy box can make Spend actionable")
+assert(Policy.SelectQuest({ { id = "Spend", n = 200, goal = 200, r = 2 },
+    { id = "Mow", n = 0, goal = 10, r = 1 } }, config, 100, { SpendPossible = true }).id == "Mow",
+    "A completed Spend quest must be claimed, not keep buying buddy boxes")
+assert(type(Policy.SelectSpendBox) == "function", "Spend quests must select a buddy-box purchase")
+assert(Policy.SelectSpendBox({ 100, 190, 280, 370, 460 }, 500) == 5,
+    "A Spend quest should open five boxes when affordable")
+assert(Policy.SelectSpendBox({ 100, 190, 280, 370, 460 }, 300) == 3,
+    "A Spend quest should choose the largest affordable box batch")
+assert(Policy.SelectSpendBox({ 100, 190, 280, 370, 460 }, 50) == nil,
+    "An unaffordable buddy box must not be requested")
 
 local state = { index = { ["Meadow:1"] = true, ["Meadow:2"] = true } }
 local eggId, slot = Policy.SelectIndexEgg(state, config, "Meadow")
@@ -83,11 +89,24 @@ base.Tasks = { crack = 2, gold = 1 }
 assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Take", "Ready cared egg must be taken")
 base.PenCount = 6
 assert(Policy.EggStep(base, config, { GrowthTarget = 3 }) == nil, "A full pen must block taking another egg")
+base.Food = 0
+local fullPenFeed = Policy.EggStep(base, config, { GrowthTarget = 3 })
+assert(fullPenFeed and fullPenFeed.Action == "Feed",
+    "A full pen must not block feeding an egg already in the incubator")
+base.Food = 300
 base.EggId = nil
 base.Carry = true
 assert(Policy.EggStep(base, config, { GrowthTarget = 3 }) == nil, "A full pen must block placement")
 base.PenCount = 5
 assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Place", "A carried egg needs a pen slot")
+base.ReadyEggId = 99
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Place",
+    "A carried egg must be placed before unrelated ready eggs are hatched")
+base.PenCount = 6
+assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Hatch",
+    "A full pen must hatch a ready egg to make space for the carried one")
+base.PenCount = 5
+base.ReadyEggId = nil
 base.Carry = nil
 assert(Policy.EggStep(base, config, { GrowthTarget = 3 }).Action == "Buy", "An empty incubator should buy the selected egg")
 assert(Policy.EggStep(base, config, { GrowthTarget = 3, IndexMode = true, SelectedEgg = nil }) == nil,
@@ -132,6 +151,12 @@ local regrown = Policy.SelectFieldAction({ { Instance = firstTile, Open = true, 
     10, { AutoMow = true })
 assert(firstRipe.Signature ~= secondRipe.Signature and firstRipe.Signature ~= regrown.Signature,
     "A new tile or growth epoch must reset the movement fallback state")
+local emptyTiles = { { Instance = firstTile, Open = true }, { Instance = secondTile, Open = true } }
+local firstEmpty = Policy.SelectFieldAction(emptyTiles, 10, { AutoPlant = true })
+local nextEmpty = Policy.SelectFieldAction(emptyTiles, 10,
+    { AutoPlant = true, BlockedSignatures = { [firstEmpty.Signature] = true } })
+assert(nextEmpty and nextEmpty.Tile.Instance == secondTile,
+    "A stalled empty tile must not block planting on another open tile")
 assert(Policy.SelectIndexGrass({ { id = "Lawn", price = 0, luck = 0 },
     { id = "Clover", price = 500, luck = 0.1 }, { id = "Star", price = 600, luck = 0.75 } },
     { Clover = true, Star = true }) == "Lawn", "Low-rarity index must select the lowest-luck owned grass")

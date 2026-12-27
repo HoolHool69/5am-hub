@@ -4,6 +4,7 @@ local Runtime = {}
 Runtime.__index = Runtime
 
 local PREFIX = "MowEgg"
+local eggProximityActions = { Feed = true, Take = true, Place = true, Carecrack = true, Carewater = true }
 
 function Runtime.new(context: any): any
     return setmetatable({
@@ -13,10 +14,13 @@ function Runtime.new(context: any): any
         Connections = {},
         Pending = {},
         Fallback = {},
+        FieldStalls = {},
         CareLastUseAt = {},
         CareActive = false,
         LastToolUseAt = nil,
         LastToolKind = nil,
+        HatchWaitSignature = nil,
+        HatchWaitAt = nil,
         State = nil,
         QuestFocus = nil,
         RouteBusy = false,
@@ -86,8 +90,21 @@ function Runtime:RouteDecision(key: string, signature: string, target: any?): bo
     if mode == "Plot Hop" then return true end
     local pending = self.Pending[key]
     if not pending or pending.Signature ~= signature then return false end
-    if self.Fallback[key] == signature or self:Clock() - pending.At < 3 then return nil end
+    local elapsed = self:Clock() - pending.At
+    if self.Fallback[key] == signature then
+        return if eggProximityActions[key] and elapsed >= 5 then true else nil
+    end
+    if elapsed < 3 then return nil end
     return true
+end
+
+function Runtime:PromptRoute(key: string, signature: string, target: any?, distance: number?, maxDistance: number?): boolean?
+    local hop = self:RouteDecision(key, signature, target)
+    if hop ~= false or self:Flag("Movement", "Auto") ~= "Auto" then return hop end
+    if type(distance) == "number" and type(maxDistance) == "number" and distance >= maxDistance then
+        return if self:CanAttempt(key, signature, self:Clock(), 5) then true else nil
+    end
+    return false
 end
 
 function Runtime:TryAction(key: string, signature: string, interval: number, actionName: string, ...: any): boolean
@@ -253,6 +270,35 @@ function Runtime:UseTool(kind: string, key: string, signature: string, target: a
     return sent
 end
 
+function Runtime:SelectFarmAction(entries: {any}, now: number, options: any): any?
+    local clock = self:Clock()
+    local blocked = {}
+    for signature, retryAt in self.FieldStalls do
+        if clock < retryAt then
+            blocked[signature] = true
+        else
+            self.FieldStalls[signature] = nil
+            for _, key in { "Mow", "Sow", "WaterField" } do
+                if self.Fallback[key] == signature then
+                    self.Fallback[key] = nil
+                    self.Pending[key] = nil
+                end
+            end
+        end
+    end
+    options.BlockedSignatures = blocked
+    while true do
+        local action = self.Context.Policy.SelectFieldAction(entries, now, options)
+        if not action then return nil end
+        local key = if action.Kind == "Water" then "WaterField" else action.Kind
+        local pending = self.Pending[key]
+        if self.Fallback[key] ~= action.Signature or not pending or pending.Signature ~= action.Signature
+            or clock - pending.At < 3 then return action end
+        self.FieldStalls[action.Signature] = clock + 10
+        blocked[action.Signature] = true
+    end
+end
+
 function Runtime:FarmStep(snapshot: any)
     local model = snapshot.Model
     local tiles = model and model:FindFirstChild("Tiles")
@@ -265,13 +311,12 @@ function Runtime:FarmStep(snapshot: any)
     local focus = self.QuestFocus and self.QuestFocus.id
     local questFarming = self:Flag("AutoQuests", false) and (focus == "Mow" or focus == "Sow"
         or focus == "Water" or focus == "Kind" or focus == "Golden" or focus == "Rainbow"
-        or focus == "Feed" or focus == "Grow" or focus == "Place" or focus == "Hatch" or focus == "Rare"
-        or focus == "Spend")
+        or focus == "Feed" or focus == "Grow" or focus == "Place" or focus == "Hatch" or focus == "Rare")
     local flags = { AutoFarm = self:Flag("AutoFarm", false), AutoQuests = questFarming,
         AutoEgg = self:Flag("AutoEgg", false), IndexFarm = self:Flag("IndexFarm", false),
         GrowthTarget = self:Flag("GrowthTarget", 3), IndexSlot = snapshot.IndexSlot }
     if not self.Context.Policy.NeedsFarm(snapshot, self.Context.Config, flags) then return end
-    local action = self.Context.Policy.SelectFieldAction(entries, snapshot.Now, {
+    local action = self:SelectFarmAction(entries, snapshot.Now, {
         Focus = focus, AutoMow = self:Flag("AutoMow", true), AutoPlant = self:Flag("AutoPlant", true),
         AutoWaterQuest = self:Flag("AutoWaterQuest", true),
     })
@@ -286,9 +331,11 @@ function Runtime:IncubatorPrompt(snapshot: any, promptName: string, key: string,
     local inc = model and model:FindFirstChild("Incubator1")
     local point = inc and inc:FindFirstChild("Point")
     local prompt = point and point:FindFirstChild(promptName)
-    if not prompt then return end
-    local hop = self:RouteDecision(key, signature, point and point.CFrame)
-    if hop == nil or (not hop and not self:CanAttempt(key, signature, self:Clock(), -1)) then return end
+    if not prompt or not prompt.Parent or not prompt.Enabled then return end
+    local root = self:GetRoot()
+    local distance = if root then (root.Position - point.Position).Magnitude else nil
+    local hop = self:PromptRoute(key, signature, point.CFrame, distance, prompt.MaxActivationDistance)
+    if hop == nil or (not hop and not self:CanAttempt(key, signature, self:Clock(), 5)) then return end
     local target = CFrame.lookAt(point.Position + Vector3.new(0, 3, 10), point.Position)
     self:AtPosition(target, hop == true, function()
         local result = self.Context.Remotes:TriggerPrompt(prompt, self.Context.Environment)
@@ -352,7 +399,7 @@ function Runtime:PlaceEgg(snapshot: any)
     local target = CFrame.lookAt(location, origin:PointToWorldSpace(Vector3.new(x, 8, z)))
     local signature = tostring(snapshot.Carry)
     local hop = self:RouteDecision("Place", signature, target)
-    if hop == nil or (not hop and not self:CanAttempt("Place", signature, self:Clock(), -1)) then return end
+    if hop == nil or (not hop and not self:CanAttempt("Place", signature, self:Clock(), 5)) then return end
     self:AtPosition(target, hop == true, function()
         local result = self.Context.Remotes:FireAction("Place")
         if result.Success then
@@ -365,23 +412,33 @@ end
 function Runtime:HatchPrepared(snapshot: any): boolean
     local state = self.State
     if not state then return true end
+    local signature = tostring(snapshot.ReadyEggId) .. ":" .. tostring(snapshot.IndexSlot)
+    local function WaitForSetup(): boolean
+        if self.HatchWaitSignature ~= signature then
+            self.HatchWaitSignature = signature
+            self.HatchWaitAt = self:Clock()
+        end
+        return self:Clock() - self.HatchWaitAt >= 10
+    end
     local lowIndex = self:Flag("IndexFarm", false) and snapshot.IndexSlot and snapshot.IndexSlot <= 2
     if lowIndex then
         local grass = self.Context.Policy.SelectIndexGrass(self.Context.Config.Grasses, state.grass)
-        if grass and state.sel ~= grass then return false end
+        if grass and state.sel ~= grass then return WaitForSetup() end
     end
     if self:Flag("AutoBuddyOptimizer", true) and type(state.team) == "table" then
         local player = self.Context.LocalPlayer
         local attributes = if player.GetAttributes then player:GetAttributes() else {}
         local objective = if lowIndex then "LowIndex" else "Hatch"
         local desired = self.Context.Policy.SelectBuddyTeam(state, self.Context.Config.Buddies or {}, objective, attributes)
-        if #desired ~= #state.team then return false end
+        if #desired ~= #state.team then return WaitForSetup() end
         local current = {}
         for _, buddyId in state.team do current[buddyId] = true end
         for _, buddyId in desired do
-            if not current[buddyId] then return false end
+            if not current[buddyId] then return WaitForSetup() end
         end
     end
+    self.HatchWaitSignature = nil
+    self.HatchWaitAt = nil
     return true
 end
 
@@ -389,12 +446,9 @@ function Runtime:EggStep(snapshot: any)
     local focus = self.QuestFocus
     local questNeedsEgg = self:Flag("AutoQuests", false) and focus
         and (focus.id == "Feed" or focus.id == "Grow" or focus.id == "Place" or focus.id == "Hatch"
-            or focus.id == "Rare" or focus.id == "Spend")
+            or focus.id == "Rare")
     if not self:Flag("AutoEgg", false) and not self:Flag("IndexFarm", false) and not questNeedsEgg then return end
     local selected = snapshot.SelectedEgg
-    if questNeedsEgg and focus.id == "Spend" and not self:Flag("IndexFarm", false) then
-        selected = self.Context.Policy.SelectSpendEgg(self.Context.Config.Eggs, selected, snapshot.Cash)
-    end
     if not snapshot.Carry then self.Pending.Place = nil end
     if snapshot.EggId then self.Pending.BuyEgg = nil end
     if not snapshot.EggId then self.Pending.Take = nil; self.Pending.Feed = nil end
@@ -405,9 +459,9 @@ function Runtime:EggStep(snapshot: any)
     if not step then return end
     if step.Action == "Hatch" and self:Flag("AutoHatch", true) then
         if not self:HatchPrepared(snapshot) then return end
-        self:TryAction("Hatch", tostring(step.EggId), -1, "Hatch", step.EggId)
+        self:TryAction("Hatch", tostring(step.EggId), 5, "Hatch", step.EggId)
     elseif step.Action == "Buy" then
-        self:TryAction("BuyEgg", tostring(step.EggId), -1, "Egg", { id = step.EggId, slot = 1 })
+        self:TryAction("BuyEgg", tostring(step.EggId), 5, "Egg", { id = step.EggId, slot = 1 })
     elseif step.Action == "Feed" then
         if snapshot.Clippings <= 0 then self:FarmStep(snapshot); return end
         self:IncubatorPrompt(snapshot, "FeedPrompt", "Feed", tostring(snapshot.EggId) .. ":" .. tostring(snapshot.Food))
@@ -430,16 +484,20 @@ function Runtime:QuestStep(snapshot: any)
             end
         end
     end
-    local spendEgg = if type(self.Context.Policy.SelectSpendEgg) == "function"
-        then self.Context.Policy.SelectSpendEgg(self.Context.Config.Eggs, snapshot.SelectedEgg, snapshot.Cash) else nil
+    local boxes = self.State and self.State.boxes
+    local spendBox = if type(self.Context.Policy.SelectSpendBox) == "function"
+        then self.Context.Policy.SelectSpendBox(boxes, snapshot.Cash) else nil
     self.QuestFocus = self.Context.Policy.SelectQuest(quests, self.Context.Config,
         self.Context.LocalPlayer:GetAttribute("PetIncome"), {
             MovementQuests = self:Flag("MovementQuests", false),
             ExcludeGrassKind = self:Flag("IndexFarm", false) and snapshot.IndexSlot ~= nil and snapshot.IndexSlot <= 2,
-            SpendPossible = not self:Flag("IndexFarm", false)
-                and (tonumber(snapshot.PenCount) or 0) < (tonumber(snapshot.PenCapacity) or 6)
-                and spendEgg ~= nil,
+            SpendPossible = spendBox ~= nil,
         })
+    if self:Flag("AutoQuests", false) and self.QuestFocus and self.QuestFocus.id == "Spend" and spendBox then
+        local signature = table.concat({ tostring(self.QuestFocus.goal), tostring(self.QuestFocus.n),
+            tostring(spendBox), tostring(boxes[spendBox]) }, ":")
+        self:TryAction("SpendBox", signature, 10, "BuddyBox", spendBox)
+    end
     if self:Flag("AutoQuests", false) and self.QuestFocus and self.QuestFocus.id == "Spin" then
         local nextSpin = self.Context.LocalPlayer:GetAttribute("NextSpin") or 0
         if nextSpin <= snapshot.Now then self:TryAction("Spin", tostring(nextSpin), 5, "Wheel") end
@@ -676,8 +734,8 @@ function Runtime:Tick()
     self:IndexGrassStep(snapshot)
     self:BuddyStep(snapshot)
     if self.Context.Reach then self.Context.Reach:Apply(snapshot.Model, nil) end
-    self:FarmStep(snapshot)
     self:EggStep(snapshot)
+    self:FarmStep(snapshot)
     self:PetStep(snapshot)
     self:ClaimIndexSets()
     self:ClaimMedals()
@@ -722,9 +780,12 @@ function Runtime:Stop()
     end
     table.clear(self.Pending)
     table.clear(self.Fallback)
+    table.clear(self.FieldStalls)
     table.clear(self.CareLastUseAt)
     self.LastToolUseAt = nil
     self.LastToolKind = nil
+    self.HatchWaitSignature = nil
+    self.HatchWaitAt = nil
     if self.Context.Afk then self.Context.Afk:SetEnabled(false) end
     if self.Context.Reach then self.Context.Reach:Restore() end
     self.Context.Remotes:FireAction("Afk", false)
@@ -745,6 +806,7 @@ function Runtime:Destroy()
     table.clear(self.Connections)
     table.clear(self.Pending)
     table.clear(self.Fallback)
+    table.clear(self.FieldStalls)
 end
 
 return Runtime

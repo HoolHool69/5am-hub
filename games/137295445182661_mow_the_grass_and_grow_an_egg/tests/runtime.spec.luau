@@ -15,6 +15,8 @@ local remotes = Remotes.new(nil, root)
 assert(remotes:FireAction("Egg", { id = "Meadow", slot = 1 }).Success, "Known game action should be sent")
 assert(calls[1][1] == "Egg" and calls[1][2].id == "Meadow", "Egg action must keep its payload")
 assert(not remotes:FireAction("Admin", "Cash").Success and #calls == 1, "Unknown actions must not be sent")
+assert(remotes:FireAction("BuddyBox", 5).Success and calls[2][1] == "BuddyBox" and calls[2][2] == 5,
+    "The game remote wrapper must allow the observed five-box purchase action")
 local availableRoot = nil
 local lateRootRemotes = Remotes.new(nil, nil, function() return availableRoot end)
 assert(not lateRootRemotes:FireAction("Medals").Success, "Missing Remotes root must be tolerated")
@@ -147,6 +149,86 @@ hatchRuntime.State.team = { "Grow" }
 hatchRuntime.State.sel = "Lawn"
 hatchRuntime:EggStep(readyIndex)
 assert(hatchCalls == 1, "Prepared low-rarity hatch should resume immediately")
+local optimizerTick = 0
+local optimizerRuntime = Runtime.new({
+    Clock = function() return optimizerTick end,
+    LocalPlayer = { GetAttributes = function() return {} end },
+    Config = { Buddies = {} },
+    Flags = { Get = function(_, name) return if name == "MowEggAutoBuddyOptimizer" then true else nil end },
+    Policy = { SelectBuddyTeam = function() return { "Grow" } end },
+})
+optimizerRuntime.State = { team = { "Lucky" } }
+assert(not optimizerRuntime:HatchPrepared({ ReadyEggId = 99 }),
+    "A hatch should first wait for the requested buddy team")
+optimizerTick = 12
+assert(optimizerRuntime:HatchPrepared({ ReadyEggId = 99 }),
+    "An unacknowledged buddy change must not block hatching forever")
+local repeatedHatches = 0
+local hatchRetryRuntime = Runtime.new({
+    LocalPlayer = { GetAttribute = function() return nil end },
+    Config = { EggById = { Meadow = { id = "Meadow", price = 0 } } },
+    Policy = require("../policy"),
+    Flags = { Get = function(_, name) return if name == "MowEggAutoEgg" then true else nil end },
+    Remotes = { FireAction = function(_, name)
+        if name == "Hatch" then repeatedHatches += 1 end
+        return { Success = true }
+    end },
+})
+local unconfirmedHatch = { ReadyEggId = 99, PenCount = 1, PenCapacity = 6, Cash = 100,
+    SelectedEgg = "Meadow" }
+hatchRetryRuntime:EggStep(unconfirmedHatch)
+hatchRetryRuntime.Pending.Hatch.At = os.clock() - 6
+hatchRetryRuntime:EggStep(unconfirmedHatch)
+assert(repeatedHatches == 2, "An unconfirmed hatch must retry instead of blocking the egg cycle forever")
+local promptEnvironment = getfenv(Runtime.IncubatorPrompt)
+setfenv(Runtime.IncubatorPrompt, setmetatable({
+    Vector3 = { new = function(_, y, z) return y + z end },
+    CFrame = { lookAt = function(from) return from end },
+}, { __index = promptEnvironment }))
+local promptTick = 0
+local promptCalls = 0
+local promptRoutes = 0
+local feedPrompt = { Parent = true, Enabled = true }
+local promptPoint = { CFrame = "incubator", Position = 0,
+    FindFirstChild = function(_, name) return if name == "FeedPrompt" then feedPrompt else nil end }
+local promptModel = { FindFirstChild = function(_, name)
+    return if name == "Incubator1" then { FindFirstChild = function(_, childName)
+        return if childName == "Point" then promptPoint else nil
+    end } else nil
+end }
+local promptRuntime = Runtime.new({
+    Clock = function() return promptTick end,
+    LocalPlayer = { Character = nil },
+    Flags = { Get = function(_, name) return if name == "MowEggMovement" then "Remote Only" else nil end },
+    Remotes = { TriggerPrompt = function() promptCalls += 1; return { Success = true } end },
+})
+promptRuntime.Running = true
+promptRuntime.AtPosition = function(_, _, _, callback)
+    promptRoutes += 1
+    callback()
+    return true
+end
+promptRuntime:IncubatorPrompt({ Model = promptModel }, "FeedPrompt", "Feed", "Meadow:0")
+promptTick = 6
+promptRuntime:IncubatorPrompt({ Model = promptModel }, "FeedPrompt", "Feed", "Meadow:0")
+feedPrompt.Enabled = false
+promptTick = 12
+promptRuntime:IncubatorPrompt({ Model = promptModel }, "FeedPrompt", "Feed", "Meadow:0")
+setfenv(Runtime.IncubatorPrompt, promptEnvironment)
+assert(promptRoutes == 2, "A disabled feed prompt must not trigger repeated movement")
+assert(promptCalls == 2, "An unconfirmed feed prompt must retry without requiring a rejoin")
+local proximityMode = "Auto"
+local proximityRuntime = Runtime.new({
+    Flags = { Get = function(_, name) return if name == "MowEggMovement" then proximityMode else nil end },
+})
+assert(type(proximityRuntime.PromptRoute) == "function", "Prompt routing must use the observed activation range")
+assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 70, 50) == true,
+    "Auto mode must approach an out-of-range incubator before sending the feed prompt")
+assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 20, 50) == false,
+    "Auto mode must avoid a hop when already within prompt range")
+proximityMode = "Remote Only"
+assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 70, 50) == false,
+    "Remote Only must never move the character for a prompt")
 local claimed = false
 local questRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "ready" else nil end },
@@ -180,31 +262,40 @@ local questConfig = { Eggs = { { id = "Meadow", price = 0, need = 10, tasks = {}
 questConfig.EggById.Meadow = questConfig.Eggs[1]
 questConfig.EggById.Jade = questConfig.Eggs[2]
 local questFlags = { Get = function(_, name) return if name == "MowEggAutoQuests" then true else nil end }
+local spendProgress = 0
+local spendOrders = {}
 local spendRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function(_, name)
         return if name == "Quests" then "quest-json" else nil
     end },
     Config = questConfig,
     Policy = require("../policy"),
-    HttpService = { JSONDecode = function() return { { id = "Spend", n = 0, goal = 200, r = 2 },
+    HttpService = { JSONDecode = function() return { { id = "Spend", n = spendProgress, goal = 1000, r = 2 },
         { id = "Mow", n = 0, goal = 10, r = 1 } } end },
     Flags = questFlags,
-    Remotes = { FireAction = function() return { Success = true } end },
+    Remotes = { FireAction = function(_, actionName, amount)
+        if actionName == "BuddyBox" then table.insert(spendOrders, amount) end
+        return { Success = true }
+    end },
 })
+spendRuntime.State = { boxes = { 100, 190, 280, 370, 460 } }
 local fullPen = { PenCount = 6, PenCapacity = 6, Cash = 1000, SelectedEgg = "Meadow", Now = 0 }
 spendRuntime:QuestStep(fullPen)
-assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Mow",
-    "Quest runtime must skip Spend while all pen slots are occupied")
-local boughtEgg = nil
-spendRuntime.Context.Remotes.FireAction = function(_, actionName, payload)
-    if actionName == "Egg" then boughtEgg = payload.id end
-    return { Success = true }
-end
-local openPen = { PenCount = 0, PenCapacity = 6, Cash = 1000, SelectedEgg = "Meadow", Now = 0 }
-spendRuntime:QuestStep(openPen)
-spendRuntime:EggStep(openPen)
-assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Spend" and boughtEgg == "Jade",
-    "Spend quest must buy a paid egg when capacity and cash are available")
+assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Spend" and spendOrders[1] == 5,
+    "A full pen must not block a five-buddy-box Spend purchase")
+spendRuntime:QuestStep(fullPen)
+assert(#spendOrders == 1, "A Spend purchase must wait for quest progress before repeating")
+spendRuntime.Pending.SpendBox.At = os.clock() - 11
+spendRuntime:QuestStep(fullPen)
+assert(#spendOrders == 2, "A lost buddy-box request must be retried after a bounded wait")
+spendProgress = 200
+spendRuntime:QuestStep(fullPen)
+assert(#spendOrders == 3 and spendOrders[3] == 5,
+    "Replicated Spend progress must allow the next five-box purchase")
+fullPen.Cash = 50
+spendRuntime:QuestStep(fullPen)
+assert(spendRuntime.QuestFocus and spendRuntime.QuestFocus.id == "Mow" and #spendOrders == 3,
+    "Unaffordable buddy boxes must not keep an impossible Spend quest focused")
 local spendNeedsFarm = false
 local spendFarmRuntime = Runtime.new({
     Config = {},
@@ -218,7 +309,27 @@ spendFarmRuntime.QuestFocus = { id = "Spend" }
 spendFarmRuntime:FarmStep({ Model = { FindFirstChild = function()
     return { GetChildren = function() return {} end }
 end }, Now = 0 })
-assert(spendNeedsFarm, "A Spend-focused egg cycle must still farm clippings needed to prepare paid eggs")
+assert(not spendNeedsFarm, "A buddy-box Spend quest must not force grass farming for egg purchases")
+
+local tickOrder = {}
+local priorityRuntime = Runtime.new({})
+priorityRuntime.Running = true
+priorityRuntime.BindState = function() end
+priorityRuntime.GetSnapshot = function() return {} end
+priorityRuntime.AfkStep = function() end
+priorityRuntime.QuestStep = function() end
+priorityRuntime.IndexGrassStep = function() end
+priorityRuntime.BuddyStep = function() end
+priorityRuntime.EggStep = function() table.insert(tickOrder, "Egg") end
+priorityRuntime.FarmStep = function() table.insert(tickOrder, "Farm") end
+priorityRuntime.PetStep = function() end
+priorityRuntime.ClaimIndexSets = function() end
+priorityRuntime.ClaimMedals = function() end
+priorityRuntime.BuyStep = function() end
+priorityRuntime.RebirthStep = function() end
+priorityRuntime:Tick()
+assert(tickOrder[1] == "Egg" and tickOrder[2] == "Farm",
+    "An incubator care action must get the tool cycle before continuous field farming")
 
 local stateRemote = nil
 local stateConnected = false
@@ -339,6 +450,39 @@ smartRuntime:UseTool("Mow", "Mow", "tile-1", "owner-tile")
 assert(#uses == 2, "Same state must not cause repeated hops")
 smartRuntime:UseTool("Mow", "Mow", "tile-2", "owner-tile")
 assert(#uses == 3 and not uses[3], "Confirmed field progress starts the next action remotely")
+local fieldTick = 0
+local stalledRuntime = Runtime.new({
+    Clock = function() return fieldTick end,
+    Policy = require("../policy"),
+})
+local firstEmptyTile = { Name = "First" }
+local secondEmptyTile = { Name = "Second" }
+local emptyField = { { Instance = firstEmptyTile, Open = true }, { Instance = secondEmptyTile, Open = true } }
+assert(type(stalledRuntime.SelectFarmAction) == "function", "Farm selection must handle stalled tiles")
+local firstPlant = stalledRuntime:SelectFarmAction(emptyField, 0, { AutoPlant = true })
+stalledRuntime:MarkAttempt("Sow", firstPlant.Signature, fieldTick)
+stalledRuntime.Fallback.Sow = firstPlant.Signature
+fieldTick = 3.1
+local nextPlant = stalledRuntime:SelectFarmAction(emptyField, 0, { AutoPlant = true })
+assert(nextPlant and nextPlant.Tile.Instance == secondEmptyTile,
+    "A failed seed fallback must advance to another empty tile instead of stopping")
+fieldTick = 13.2
+local retryPlant = stalledRuntime:SelectFarmAction(emptyField, 0, { AutoPlant = true })
+assert(retryPlant and retryPlant.Tile.Instance == firstEmptyTile
+    and stalledRuntime:RouteDecision("Sow", retryPlant.Signature, "owner-tile") == false,
+    "A stalled tile must become retryable without rejoining after its backoff")
+local eggTick = 0
+local eggRetry = Runtime.new({ Clock = function() return eggTick end })
+for _, key in { "Feed", "Take", "Place", "Carecrack", "Carewater" } do
+    eggRetry:MarkAttempt(key, "unchanged", 0)
+    eggRetry.Fallback[key] = "unchanged"
+    eggTick = 4.9
+    assert(eggRetry:RouteDecision(key, "unchanged", "owner-egg") == nil,
+        "An unconfirmed egg action must wait before another proximity fallback")
+    eggTick = 5.1
+    assert(eggRetry:RouteDecision(key, "unchanged", "owner-egg") == true,
+        "An unconfirmed egg action must retry near the egg without rejoining")
+end
 local toolTick = 0
 local toolUses = {}
 local toolBuff = 0

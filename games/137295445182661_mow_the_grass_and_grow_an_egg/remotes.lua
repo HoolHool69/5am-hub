@@ -10,7 +10,7 @@ local allowedActions = {
     Merge = true, EquipBest = true, Equip = true, Sell = true,
     ClaimSet = true, Medal = true, Medals = true, Afk = true,
     Setting = true, Wheel = true, Daily = true, BuddyBest = true, BuddyEquip = true,
-    Boss = true,
+    BuddyBox = true, Boss = true,
 }
 
 function Remotes.new(_player: any?, root: any?, rootResolver: (() -> any?)?): any
