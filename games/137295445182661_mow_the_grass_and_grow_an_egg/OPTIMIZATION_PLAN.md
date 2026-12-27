@@ -34,11 +34,11 @@
 
 **Interfaces:** `Animations.new(context)`, `Animations:Start()`, `Animations:Destroy()`, `Animations.Classify(key, payload)`; consumes `context.Flags`, `context.Environment`, `context.LocalPlayer`, `context.Notify`.
 
-- [ ] Write tests: normal Hatch skips only with Hatch flag; `merged` Hatch skips only with Merge flag; Rebirth closes the game page then skips; disabled flags call the exact original handler; Destroy and re-init restore/replace handlers without stacking; missing `getgc` reports unsupported.
-- [ ] Run `luau tests/animations.spec.luau`; expect failures for missing module/behavior.
-- [ ] Implement scoped handler-table discovery and reversible wrappers, then persistent UI toggles (default on).
-- [ ] Run the new test and existing UI tests; expect PASS.
-- [ ] Commit this task's scoped files.
+- [x] Write tests: normal Hatch skips only with Hatch flag; `merged` Hatch skips only with Merge flag; Rebirth closes the game page then skips; disabled flags call the exact original handler; Destroy and re-init restore/replace handlers without stacking; missing `getgc` reports unsupported.
+- [x] Run `luau tests/animations.spec.luau`; expect failures for missing module/behavior.
+- [x] Implement scoped handler-table discovery and reversible wrappers, then persistent UI toggles (default on).
+- [x] Run the new test and existing UI tests; expect PASS.
+- [x] Commit this task's scoped files.
 
 ### Task 2: Index and objective-based buddy team
 

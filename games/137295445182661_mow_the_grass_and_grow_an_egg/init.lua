@@ -7,6 +7,7 @@ local HttpService = game:GetService("HttpService")
 local Policy = require(script.policy)
 local Remotes = require(script.remotes)
 local Runtime = require(script.runtime)
+local Animations = require(script.animations)
 local features = {
     require(script.features.farm),
     require(script.features.eggs),
@@ -77,7 +78,9 @@ function module.Init(UI: any, Loader: any): any
         end,
     }
     local runtime = Runtime.new(context)
+    local animations = Animations.new(context)
     context.Runtime = runtime
+    context.Animations = animations
     local cleanups = {}
     local destroyingConnection: any = nil
     local cleaned = false
@@ -85,6 +88,7 @@ function module.Init(UI: any, Loader: any): any
         if cleaned then return end
         cleaned = true
         runtime:Destroy()
+        animations:Destroy()
         if destroyingConnection then destroyingConnection:Disconnect() end
         for index = #cleanups, 1, -1 do pcall(cleanups[index]) end
         remotes:Destroy()
@@ -108,6 +112,14 @@ function module.Init(UI: any, Loader: any): any
         destroyingConnection = window.Instance.Destroying:Connect(Cleanup)
     end
     runtime:Start()
+    task.spawn(function()
+        for _ = 1, 40 do
+            if cleaned or animations:Start() then return end
+            if animations.WarnedUnsupported then return end
+            task.wait(0.25)
+        end
+        context.Notify("Animations", "Game reveal handlers did not load; animation skipping is unavailable.", 6)
+    end)
     return window
 end
 
