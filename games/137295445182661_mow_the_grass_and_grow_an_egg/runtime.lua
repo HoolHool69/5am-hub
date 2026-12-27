@@ -336,6 +336,29 @@ function Runtime:PlaceEgg(snapshot: any)
     end)
 end
 
+function Runtime:HatchPrepared(snapshot: any): boolean
+    local state = self.State
+    if not state then return true end
+    local lowIndex = self:Flag("IndexFarm", false) and snapshot.IndexSlot and snapshot.IndexSlot <= 2
+    if lowIndex then
+        local grass = self.Context.Policy.SelectIndexGrass(self.Context.Config.Grasses, state.grass)
+        if grass and state.sel ~= grass then return false end
+    end
+    if self:Flag("AutoBuddyOptimizer", true) and type(state.team) == "table" then
+        local player = self.Context.LocalPlayer
+        local attributes = if player.GetAttributes then player:GetAttributes() else {}
+        local objective = if lowIndex then "LowIndex" else "Hatch"
+        local desired = self.Context.Policy.SelectBuddyTeam(state, self.Context.Config.Buddies or {}, objective, attributes)
+        if #desired ~= #state.team then return false end
+        local current = {}
+        for _, buddyId in state.team do current[buddyId] = true end
+        for _, buddyId in desired do
+            if not current[buddyId] then return false end
+        end
+    end
+    return true
+end
+
 function Runtime:EggStep(snapshot: any)
     local focus = self.QuestFocus
     local questNeedsEgg = self:Flag("AutoQuests", false) and focus
@@ -351,6 +374,7 @@ function Runtime:EggStep(snapshot: any)
     local step = self.Context.Policy.EggStep(snapshot, self.Context.Config, flags)
     if not step then return end
     if step.Action == "Hatch" and self:Flag("AutoHatch", true) then
+        if not self:HatchPrepared(snapshot) then return end
         self:TryAction("Hatch", tostring(step.EggId), -1, "Hatch", step.EggId)
     elseif step.Action == "Buy" then
         self:TryAction("BuyEgg", tostring(step.EggId), -1, "Egg", { id = step.EggId, slot = 1 })
@@ -463,9 +487,10 @@ function Runtime:BuddyStep(snapshot: any)
     if not self:Flag("AutoBuddyOptimizer", true) or not self.State or type(self.State.team) ~= "table" then return end
     if not (self:Flag("AutoFarm", false) or self:Flag("AutoEgg", false)
         or self:Flag("IndexFarm", false) or self:Flag("AutoQuests", false)) then return end
-    local objective = if self:Flag("IndexFarm", false) and snapshot.IndexSlot and snapshot.IndexSlot <= 2
-        then "LowIndex" elseif self:Flag("AutoEgg", false) or self:Flag("IndexFarm", false)
-        then "Hatch" else "Farm"
+    local activeHatch = snapshot.EggId ~= nil or snapshot.Carry ~= nil or snapshot.ReadyEggId ~= nil
+    local objective = if activeHatch and self:Flag("IndexFarm", false)
+        and snapshot.IndexSlot and snapshot.IndexSlot <= 2 then "LowIndex"
+        elseif activeHatch then "Hatch" else "Farm"
     local player = self.Context.LocalPlayer
     local attributes = if player.GetAttributes then player:GetAttributes() else {}
     local desired = self.Context.Policy.SelectBuddyTeam(self.State, self.Context.Config.Buddies or {}, objective, attributes)

@@ -81,11 +81,15 @@ petRuntime.State = { pets = {}, rebirths = 0 }
 petRuntime:PetStep({ Info = { GetAttribute = function() return "[]" end } })
 assert(equipped, "Missing equipped-pet state must not crash auto-equip")
 local buddyCalls = {}
+local buddyObjective = nil
 local buddyRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function() return nil end },
     Config = { Buddies = {}, Grasses = {} },
     Flags = { Get = function(_, name) return name == "MowEggAutoBuddyOptimizer" or name == "MowEggIndexFarm" end },
-    Policy = { SelectBuddyTeam = function() return { "Grow", "Reach" } end,
+    Policy = { SelectBuddyTeam = function(_, _, objective)
+        buddyObjective = objective
+        return { "Grow", "Reach" }
+    end,
         SelectIndexGrass = function() return "Lawn" end },
     Remotes = { FireAction = function(_, name, value)
         table.insert(buddyCalls, { name, value })
@@ -95,6 +99,7 @@ local buddyRuntime = Runtime.new({
 buddyRuntime.State = { team = { "Lucky", "Grow" }, buddies = {}, grass = { Lawn = true }, sel = "Star" }
 local lowIndexSnapshot = { IndexSlot = 2 }
 buddyRuntime:BuddyStep(lowIndexSnapshot)
+assert(buddyObjective == "Farm", "Waiting without an active hatch should use farming buddies")
 assert(buddyCalls[1][1] == "BuddyEquip" and buddyCalls[1][2] == "Lucky",
     "Objective team changes must remove an obsolete lucky buddy before adding one")
 buddyRuntime:BuddyStep(lowIndexSnapshot)
@@ -108,6 +113,34 @@ assert(buddyCalls[3][1] == "Grass" and buddyCalls[3][2] == "Lawn",
     "Low-rarity index mode must select the lowest-luck grass")
 buddyRuntime:IndexGrassStep(lowIndexSnapshot)
 assert(#buddyCalls == 3, "Grass selection must wait for replicated confirmation")
+buddyRuntime:BuddyStep({ IndexSlot = 2, EggId = "Meadow" })
+assert(buddyObjective == "LowIndex", "An active low-rarity hatch must exclude removable luck buddies")
+buddyRuntime:BuddyStep({ IndexSlot = 3, ReadyEggId = 12 })
+assert(buddyObjective == "Hatch", "A ready higher-rarity hatch should use hatch/luck buddies")
+local hatchCalls = 0
+local hatchRuntime = Runtime.new({
+    LocalPlayer = { GetAttributes = function() return {} end },
+    Config = { Buddies = {}, Grasses = {} },
+    Flags = { Get = function(_, name)
+        return if name == "MowEggIndexFarm" or name == "MowEggAutoBuddyOptimizer" then true else nil
+    end },
+    Policy = { EggStep = function() return { Action = "Hatch", EggId = 99 } end,
+        SelectBuddyTeam = function() return { "Grow" } end,
+        SelectIndexGrass = function() return "Lawn" end },
+    Remotes = { FireAction = function(_, actionName)
+        if actionName == "Hatch" then hatchCalls += 1 end
+        return { Success = true }
+    end },
+})
+hatchRuntime.State = { team = { "Lucky" }, sel = "Star", grass = { Lawn = true } }
+local readyIndex = { ReadyEggId = 99, IndexSlot = 2, SelectedEgg = "Meadow", PenCount = 1,
+    Carry = nil, EggId = nil, Clippings = 0 }
+hatchRuntime:EggStep(readyIndex)
+assert(hatchCalls == 0, "Low-rarity hatch must wait for luck buddy and grass changes to replicate")
+hatchRuntime.State.team = { "Grow" }
+hatchRuntime.State.sel = "Lawn"
+hatchRuntime:EggStep(readyIndex)
+assert(hatchCalls == 1, "Prepared low-rarity hatch should resume immediately")
 local claimed = false
 local questRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "ready" else nil end },

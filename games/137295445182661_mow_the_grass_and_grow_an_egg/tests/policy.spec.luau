@@ -110,6 +110,16 @@ fieldTiles[1].Grass = nil
 fieldTiles[2].Wet = true
 assert(Policy.SelectFieldAction(fieldTiles, 10, { AutoPlant = true }).Kind == "Sow",
     "An empty open tile must trigger planting")
+local firstTile = { Name = "TileA" }
+local secondTile = { Name = "TileB" }
+local firstRipe = Policy.SelectFieldAction({ { Instance = firstTile, Open = true, Grass = "Lawn", T0 = 0, Dur = 5 } },
+    10, { AutoMow = true })
+local secondRipe = Policy.SelectFieldAction({ { Instance = secondTile, Open = true, Grass = "Lawn", T0 = 0, Dur = 5 } },
+    10, { AutoMow = true })
+local regrown = Policy.SelectFieldAction({ { Instance = firstTile, Open = true, Grass = "Lawn", T0 = 1, Dur = 5 } },
+    10, { AutoMow = true })
+assert(firstRipe.Signature ~= secondRipe.Signature and firstRipe.Signature ~= regrown.Signature,
+    "A new tile or growth epoch must reset the movement fallback state")
 assert(Policy.SelectIndexGrass({ { id = "Lawn", price = 0, luck = 0 },
     { id = "Clover", price = 500, luck = 0.1 }, { id = "Star", price = 600, luck = 0.75 } },
     { Clover = true, Star = true }) == "Lawn", "Low-rarity index must select the lowest-luck owned grass")

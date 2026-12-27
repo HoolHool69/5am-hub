@@ -1,6 +1,22 @@
 --!strict
 
 local Policy = {}
+local tileIds = setmetatable({}, { __mode = "k" })
+local nextTileId = 0
+
+local function FieldSignature(tile: any, count: number): string
+    local instance = tile.Instance
+    local identity = 0
+    if instance then
+        if not tileIds[instance] then
+            nextTileId += 1
+            tileIds[instance] = nextTileId
+        end
+        identity = tileIds[instance]
+    end
+    return table.concat({ tostring(identity), tostring(tile.Grass), tostring(tile.T0),
+        tostring(tile.Dur), tostring(tile.Wet), tostring(count) }, ":")
+end
 
 local actionableQuests = {
     Mow = true, Sow = true, Water = true, Kind = true, Golden = true,
@@ -199,13 +215,13 @@ function Policy.SelectFieldAction(tiles: {any}, now: number, options: any): any?
         end
     end
     if options.Focus == "Water" and options.AutoWaterQuest and dry then
-        return { Kind = "Water", Tile = dry, Signature = tostring(dryCount) }
+        return { Kind = "Water", Tile = dry, Signature = FieldSignature(dry, dryCount) }
     end
     if options.AutoMow and ripe then
-        return { Kind = "Mow", Tile = ripe, Signature = tostring(ripeCount) }
+        return { Kind = "Mow", Tile = ripe, Signature = FieldSignature(ripe, ripeCount) }
     end
     if options.AutoPlant and empty then
-        return { Kind = "Sow", Tile = empty, Signature = tostring(emptyCount) }
+        return { Kind = "Sow", Tile = empty, Signature = FieldSignature(empty, emptyCount) }
     end
     return nil
 end
