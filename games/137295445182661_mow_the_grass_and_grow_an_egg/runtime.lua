@@ -4,7 +4,7 @@ local Runtime = {}
 Runtime.__index = Runtime
 
 local PREFIX = "MowEgg"
-local eggProximityActions = { Feed = true, Take = true, Place = true, Carecrack = true, Carewater = true }
+local eggProximityActions = { Place = true }
 
 function Runtime.new(context: any): any
     return setmetatable({
@@ -96,15 +96,6 @@ function Runtime:RouteDecision(key: string, signature: string, target: any?): bo
     end
     if elapsed < 3 then return nil end
     return true
-end
-
-function Runtime:PromptRoute(key: string, signature: string, target: any?, distance: number?, maxDistance: number?): boolean?
-    local hop = self:RouteDecision(key, signature, target)
-    if hop ~= false or self:Flag("Movement", "Auto") ~= "Auto" then return hop end
-    if type(distance) == "number" and type(maxDistance) == "number" and distance >= maxDistance then
-        return if self:CanAttempt(key, signature, self:Clock(), 5) then true else nil
-    end
-    return false
 end
 
 function Runtime:TryAction(key: string, signature: string, interval: number, actionName: string, ...: any): boolean
@@ -326,22 +317,49 @@ function Runtime:FarmStep(snapshot: any)
     self:UseTool(action.Kind, key, action.Signature, center)
 end
 
+function Runtime:IncubatorTarget(model: any, point: any): any
+    local tiles = model and model:FindFirstChild("Tiles")
+    local fieldCenter = Vector3.zero
+    local count = 0
+    if tiles then
+        for _, tile in tiles:GetChildren() do
+            if tile:IsA("BasePart") then
+                fieldCenter += tile.Position
+                count += 1
+            end
+        end
+    end
+    local direction = if count > 0 then fieldCenter / count - point.Position else Vector3.zero
+    local horizontal = Vector3.new(direction.X, 0, direction.Z)
+    local offset = if horizontal.Magnitude > 0.01 then horizontal.Unit * 6 else Vector3.new(0, 0, 8)
+    return CFrame.lookAt(point.Position + offset + Vector3.new(0, 3, 0), point.Position)
+end
+
+function Runtime:ParkAtIncubator(target: any, pointPosition: any): boolean
+    local root = self:GetRoot()
+    if self:Flag("Movement", "Auto") == "Remote Only" or not root then return true end
+    if (root.Position - pointPosition).Magnitude <= 9 then return true end
+    local generation = self.Generation
+    local ok, err = pcall(function() root.CFrame = target end)
+    if not ok then self:NotifyError(tostring(err)); return false end
+    local wait = self.Context.Wait or task.wait
+    wait(0.18)
+    return self.Running and generation == self.Generation and root.Parent ~= nil
+end
+
 function Runtime:IncubatorPrompt(snapshot: any, promptName: string, key: string, signature: string)
     local model = snapshot.Model
     local inc = model and model:FindFirstChild("Incubator1")
     local point = inc and inc:FindFirstChild("Point")
     local prompt = point and point:FindFirstChild(promptName)
     if not prompt or not prompt.Parent or not prompt.Enabled then return end
-    local root = self:GetRoot()
-    local distance = if root then (root.Position - point.Position).Magnitude else nil
-    local hop = self:PromptRoute(key, signature, point.CFrame, distance, prompt.MaxActivationDistance)
-    if hop == nil or (not hop and not self:CanAttempt(key, signature, self:Clock(), 5)) then return end
-    local target = CFrame.lookAt(point.Position + Vector3.new(0, 3, 10), point.Position)
-    self:AtPosition(target, hop == true, function()
+    local target = self:IncubatorTarget(model, point)
+    if not self:ParkAtIncubator(target, point.Position) then return end
+    if not self:CanAttempt(key, signature, self:Clock(), 1) then return end
+    self:AtPosition(nil, false, function()
         local result = self.Context.Remotes:TriggerPrompt(prompt, self.Context.Environment)
         if result.Success then
             self:MarkAttempt(key, signature, self:Clock())
-            if hop then self.Fallback[key] = signature end
         else self:NotifyError(result.Message) end
     end)
 end
@@ -356,10 +374,11 @@ function Runtime:CareStep(snapshot: any, taskName: string)
     local point = inc and inc:FindFirstChild("Point")
     if not point then return end
     local kind = if taskName == "crack" then "Mow" else "Water"
-    local target = CFrame.lookAt(point.Position + Vector3.new(0, 3, 8), point.Position)
+    local target = self:IncubatorTarget(model, point)
     local progress = tonumber(snapshot.Tasks[taskName]) or 0
     self.CareActive = true
-    self:CareUse(kind, "Care" .. taskName, tostring(snapshot.EggId) .. ":" .. tostring(progress), target)
+    if not self:ParkAtIncubator(target, point.Position) then return end
+    self:CareUse(kind, "Care" .. taskName, tostring(snapshot.EggId) .. ":" .. tostring(progress), nil)
 end
 
 function Runtime:CareUse(kind: string, key: string, signature: string, target: any?): boolean
@@ -735,7 +754,7 @@ function Runtime:Tick()
     self:BuddyStep(snapshot)
     if self.Context.Reach then self.Context.Reach:Apply(snapshot.Model, nil) end
     self:EggStep(snapshot)
-    self:FarmStep(snapshot)
+    if not self.CareActive then self:FarmStep(snapshot) end
     self:PetStep(snapshot)
     self:ClaimIndexSets()
     self:ClaimMedals()

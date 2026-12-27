@@ -180,11 +180,6 @@ hatchRetryRuntime:EggStep(unconfirmedHatch)
 hatchRetryRuntime.Pending.Hatch.At = os.clock() - 6
 hatchRetryRuntime:EggStep(unconfirmedHatch)
 assert(repeatedHatches == 2, "An unconfirmed hatch must retry instead of blocking the egg cycle forever")
-local promptEnvironment = getfenv(Runtime.IncubatorPrompt)
-setfenv(Runtime.IncubatorPrompt, setmetatable({
-    Vector3 = { new = function(_, y, z) return y + z end },
-    CFrame = { lookAt = function(from) return from end },
-}, { __index = promptEnvironment }))
 local promptTick = 0
 local promptCalls = 0
 local promptRoutes = 0
@@ -203,6 +198,8 @@ local promptRuntime = Runtime.new({
     Remotes = { TriggerPrompt = function() promptCalls += 1; return { Success = true } end },
 })
 promptRuntime.Running = true
+promptRuntime.IncubatorTarget = function() return "incubator" end
+promptRuntime.ParkAtIncubator = function() return true end
 promptRuntime.AtPosition = function(_, _, _, callback)
     promptRoutes += 1
     callback()
@@ -214,21 +211,8 @@ promptRuntime:IncubatorPrompt({ Model = promptModel }, "FeedPrompt", "Feed", "Me
 feedPrompt.Enabled = false
 promptTick = 12
 promptRuntime:IncubatorPrompt({ Model = promptModel }, "FeedPrompt", "Feed", "Meadow:0")
-setfenv(Runtime.IncubatorPrompt, promptEnvironment)
 assert(promptRoutes == 2, "A disabled feed prompt must not trigger repeated movement")
 assert(promptCalls == 2, "An unconfirmed feed prompt must retry without requiring a rejoin")
-local proximityMode = "Auto"
-local proximityRuntime = Runtime.new({
-    Flags = { Get = function(_, name) return if name == "MowEggMovement" then proximityMode else nil end },
-})
-assert(type(proximityRuntime.PromptRoute) == "function", "Prompt routing must use the observed activation range")
-assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 70, 50) == true,
-    "Auto mode must approach an out-of-range incubator before sending the feed prompt")
-assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 20, 50) == false,
-    "Auto mode must avoid a hop when already within prompt range")
-proximityMode = "Remote Only"
-assert(proximityRuntime:PromptRoute("Feed", "Meadow:0", "incubator", 70, 50) == false,
-    "Remote Only must never move the character for a prompt")
 local claimed = false
 local questRuntime = Runtime.new({
     LocalPlayer = { GetAttribute = function(_, name) return if name == "Quests" then "ready" else nil end },
@@ -330,6 +314,11 @@ priorityRuntime.RebirthStep = function() end
 priorityRuntime:Tick()
 assert(tickOrder[1] == "Egg" and tickOrder[2] == "Farm",
     "An incubator care action must get the tool cycle before continuous field farming")
+table.clear(tickOrder)
+priorityRuntime.EggStep = function(self) table.insert(tickOrder, "Egg"); self.CareActive = true end
+priorityRuntime:Tick()
+assert(#tickOrder == 1 and tickOrder[1] == "Egg",
+    "Field automation must not steal the tool cycle while incubator care is active")
 
 local stateRemote = nil
 local stateConnected = false
@@ -402,8 +391,106 @@ assert(careUses == 1, "A changed care counter must not resend before the tool's 
 careTick = 0.4
 careRuntime:CareUse("Water", "care-water", "Egg:1", "owner-incubator")
 assert(careUses == 2, "A new care action should fire as soon as the observed tool cycle permits")
+careTick = 0.8
+careRuntime:CareUse("Water", "care-water", "Egg:1", nil)
+assert(careUses == 3, "Care at the incubator must continue at the tool cadence even if progress is delayed")
 careRuntime.CareActive = true
 assert(careRuntime:TickInterval() < 0.23, "Care polling must be fast enough to use a fully buffed scythe cycle")
+
+local repeatClock = 0
+local repeatUses = 0
+local repeatRuntime = Runtime.new({
+    Clock = function() return repeatClock end,
+    LocalPlayer = { GetAttribute = function() return 0 end },
+    Policy = require("../policy"),
+})
+repeatRuntime.Running = true
+repeatRuntime.EquipTool = function() return true end
+repeatRuntime.AtPosition = function(_, target, hop, callback)
+    assert(target == nil and not hop, "Parked care must never start a one-off plot hop")
+    callback()
+    return true
+end
+repeatRuntime.TryAction = function(self, key, signature)
+    repeatUses += 1
+    self:MarkAttempt(key, signature, repeatClock)
+    return true
+end
+assert(repeatRuntime:CareUse("Water", "Carewater", "Egg:1", nil))
+repeatRuntime.Fallback.Carewater = "Egg:1"
+repeatClock = 0.79
+assert(not repeatRuntime:CareUse("Water", "Carewater", "Egg:1", nil))
+repeatClock = 0.8
+assert(repeatRuntime:CareUse("Water", "Carewater", "Egg:1", nil) and repeatUses == 2,
+    "An unchanged care counter must allow the next natural water use, not wait five seconds")
+
+local parkedDistance = 20
+local parkingWaits = 0
+local parkedRoot = { CFrame = "start", Position = setmetatable({}, {
+    __sub = function() return { Magnitude = parkedDistance } end,
+}), Parent = true }
+local parkingRuntime = Runtime.new({
+    LocalPlayer = { Character = { FindFirstChild = function() return parkedRoot end } },
+    Flags = { Get = function(_, name) return if name == "MowEggMovement" then "Auto" else nil end,
+        Set = function() end },
+    Wait = function() parkingWaits += 1; parkedDistance = 6 end,
+    Remotes = { FireAction = function() return { Success = true } end },
+})
+parkingRuntime.Running = true
+assert(parkingRuntime:ParkAtIncubator("field-facing-incubator", "point")
+    and parkedRoot.CFrame == "field-facing-incubator", "Care must move to the incubator once")
+assert(parkingRuntime:ParkAtIncubator("field-facing-incubator", "point") and parkingWaits == 1,
+    "Repeated care hits must stay beside the incubator without another teleport")
+parkingRuntime:Stop()
+assert(parkedRoot.CFrame == "field-facing-incubator", "Stopping care must not teleport back to the plot center")
+
+local stepRuntime = Runtime.new({ LocalPlayer = { GetAttribute = function() return nil end } })
+local stepPoint = { Position = "point" }
+local stepModel = { FindFirstChild = function(_, name)
+    return if name == "Incubator1" then { FindFirstChild = function() return stepPoint end } else nil
+end }
+local careTrace = {}
+stepRuntime.IncubatorTarget = function() return "field-facing-incubator" end
+stepRuntime.ParkAtIncubator = function(_, target)
+    table.insert(careTrace, target)
+    return true
+end
+stepRuntime.CareUse = function(_, kind, _, signature, target)
+    table.insert(careTrace, kind .. ":" .. signature .. ":" .. tostring(target))
+    return true
+end
+stepRuntime:CareStep({ Model = stepModel, Tasks = { crack = 2 }, EggId = "Meadow" }, "crack")
+assert(careTrace[1] == "field-facing-incubator" and careTrace[2] == "Mow:Meadow:2:nil",
+    "CareStep must park first, then use the tool without a proximity fallback route")
+
+local feedPrompt = { Parent = true, Enabled = true, MaxActivationDistance = 50 }
+local feedPoint = { Position = "point", CFrame = "point",
+    FindFirstChild = function(_, name) return if name == "FeedPrompt" then feedPrompt else nil end }
+local feedModel = { FindFirstChild = function(_, name)
+    return if name == "Incubator1" then { FindFirstChild = function() return feedPoint end } else nil
+end }
+local promptTrace = {}
+local promptRuntime = Runtime.new({
+    Clock = function() return 1 end,
+    Flags = { Get = function(_, name) return if name == "MowEggMovement" then "Auto" else nil end },
+    LocalPlayer = { Character = nil },
+    Environment = {},
+    Remotes = { TriggerPrompt = function() table.insert(promptTrace, "feed"); return { Success = true } end },
+})
+promptRuntime.Running = true
+promptRuntime.IncubatorTarget = function() return "field-facing-incubator" end
+promptRuntime.ParkAtIncubator = function(_, target)
+    table.insert(promptTrace, target)
+    return true
+end
+promptRuntime.AtPosition = function(_, target, _, callback)
+    assert(target == nil, "Feeding from the parked position must not start another hop")
+    callback()
+    return true
+end
+promptRuntime:IncubatorPrompt({ Model = feedModel }, "FeedPrompt", "Feed", "Meadow:1")
+assert(promptTrace[1] == "field-facing-incubator" and promptTrace[2] == "feed",
+    "Feeding must park once, then activate the incubator prompt in place")
 
 local afkTrueCount = 0
 local afkEnabled = false
@@ -473,7 +560,7 @@ assert(retryPlant and retryPlant.Tile.Instance == firstEmptyTile
     "A stalled tile must become retryable without rejoining after its backoff")
 local eggTick = 0
 local eggRetry = Runtime.new({ Clock = function() return eggTick end })
-for _, key in { "Feed", "Take", "Place", "Carecrack", "Carewater" } do
+for _, key in { "Place" } do
     eggRetry:MarkAttempt(key, "unchanged", 0)
     eggRetry.Fallback[key] = "unchanged"
     eggTick = 4.9

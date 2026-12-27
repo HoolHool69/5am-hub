@@ -29,7 +29,7 @@ end
 for _, flag in { "AutoFarm", "AutoMow", "AutoPlant", "Movement", "AutoEgg", "SelectedEgg", "GrowthTarget",
     "AutoQuests", "AutoClaimQuests", "MovementQuests", "IndexFarm", "IndexEgg", "AutoClaimIndex", "AutoMerge",
     "AutoEquipBest", "AutoBuyTools", "AutoBuyGrass", "AutoRebirth", "AutoMedals", "ForceAfk",
-    "SkipHatchAnimation", "SkipMergeAnimation", "SkipRebirthAnimation", "AutoBuddyOptimizer",
+    "SkipHatchAnimation", "SkipMergeAnimation", "SkipRebirthAnimation", "SkipBuddyBoxAnimation", "AutoBuddyOptimizer",
     "ExpandLocalReach" } do
     assert(registered["MowEgg" .. flag], "Missing persistent UI flag: " .. flag)
 end

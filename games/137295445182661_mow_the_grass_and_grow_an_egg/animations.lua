@@ -11,8 +11,10 @@ function Animations.new(context: any): any
         GameContext = nil,
         OriginalHatch = nil,
         OriginalRebirth = nil,
+        OriginalBuddyBox = nil,
         HatchWrapper = nil,
         RebirthWrapper = nil,
+        BuddyBoxWrapper = nil,
         Active = false,
         WarnedUnsupported = false,
         Storage = nil,
@@ -54,7 +56,8 @@ function Animations:FindGameContext(): any?
             local handlers = rawget(candidate, "handlers")
             local overlay = rawget(candidate, "overlay")
             if type(handlers) == "table" and type(handlers.Hatch) == "function"
-                and type(handlers.Rebirth) == "function" and overlay and overlay.Name == "HatchUI"
+                and type(handlers.Rebirth) == "function" and type(handlers.BuddyBox) == "function"
+                and overlay and overlay.Name == "HatchUI"
                 and type(candidate.current) == "function" and type(candidate.close) == "function" then
                 return candidate
             end
@@ -85,9 +88,11 @@ function Animations:Start(): boolean
     local handlers = gameContext.handlers
     local originalHatch = handlers.Hatch
     local originalRebirth = handlers.Rebirth
+    local originalBuddyBox = handlers.BuddyBox
     self.GameContext = gameContext
     self.OriginalHatch = originalHatch
     self.OriginalRebirth = originalRebirth
+    self.OriginalBuddyBox = originalBuddyBox
     self.HatchWrapper = function(payload)
         if self.Active and self:Enabled(Animations.Classify("Hatch", payload) or "Hatch") then return end
         return originalHatch(payload)
@@ -99,8 +104,13 @@ function Animations:Start(): boolean
         end
         return originalRebirth(payload)
     end
+    self.BuddyBoxWrapper = function(payload)
+        if self.Active and self:Enabled("BuddyBox") then return end
+        return originalBuddyBox(payload)
+    end
     handlers.Hatch = self.HatchWrapper
     handlers.Rebirth = self.RebirthWrapper
+    handlers.BuddyBox = self.BuddyBoxWrapper
     self.Active = true
     self.Storage = storage
     if storage then storage[SINGLETON_KEY] = self end
@@ -114,6 +124,7 @@ function Animations:Destroy()
         local handlers = gameContext.handlers
         if handlers.Hatch == self.HatchWrapper then handlers.Hatch = self.OriginalHatch end
         if handlers.Rebirth == self.RebirthWrapper then handlers.Rebirth = self.OriginalRebirth end
+        if handlers.BuddyBox == self.BuddyBoxWrapper then handlers.BuddyBox = self.OriginalBuddyBox end
     end
     local storage = self.Storage
     if storage and storage[SINGLETON_KEY] == self then storage[SINGLETON_KEY] = nil end
